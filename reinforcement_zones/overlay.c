@@ -13,6 +13,10 @@
 static const DK2ML_API *native_api;
 static bool overlay_enabled=true;
 static wchar_t overlay_config[MAX_PATH];
+/* Version-specific native identities. Keep the 112 audit; do not activate 113
+ * until its server-side and ImGui layouts have been verified against the PDB. */
+static uintptr_t native_trigger_type,native_waypoints_type,native_human_template_type;
+static unsigned native_pool_limit=8000,native_pool_offset=0x2e8;
 #endif
 typedef struct { float position[3], radius; uint32_t first, count; } Entry;
 typedef struct { uint32_t id; float x, z; uint32_t referenced; } Source;
@@ -188,10 +192,17 @@ static bool live_source(uintptr_t server, const Source *source, int32_t now,
     uint32_t id;
     float position[3];
     unsigned char data[0xf0];
-    if (!server || source->id >= 8000 ||
-        !read_memory(server + 0x2e8 + 8 * source->id, &object, sizeof(object)) || !object ||
+#ifdef R5K_GAMEPLAY_NATIVE
+    const unsigned pool_limit=native_pool_limit,pool_offset=native_pool_offset;
+    const uintptr_t trigger_type=native_trigger_type;
+#else
+    const unsigned pool_limit=8000,pool_offset=0x2e8;
+    const uintptr_t trigger_type=image+0x2b91c0;
+#endif
+    if (!server || source->id >= pool_limit ||
+        !read_memory(server + pool_offset + 8 * source->id, &object, sizeof(object)) || !object ||
         !read_memory(object, &vtable, sizeof(vtable)) ||
-        !read_memory(vtable + 8, &get_type, sizeof(get_type)) || get_type != image + 0x2b91c0 ||
+        !read_memory(vtable + 8, &get_type, sizeof(get_type)) || get_type != trigger_type ||
         !read_memory(object + 0x10, &id, sizeof(id)) || id != source->id ||
         !read_memory(object + 0x6c, position, sizeof(position)) ||
         !(fabsf(position[0] - source->x) < 0.05f && fabsf(position[2] - source->z) < 0.05f) ||
@@ -497,13 +508,19 @@ static void overlay_map_loaded(const DK2ML_Event *event,void *user){
 int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     (void)info;native_api=loader;
     if(!loader||loader->apiVersion<3||GetModuleHandleW(L"DK2ReinforcementOverlay.addon64"))return 1;
+    if(loader->GetGameVersion&&loader->GetGameVersion()!=112){
+        loader->Log("Reinforcements Warning: 1.13 preparation only; server and render layouts not verified. See PORTING_113.md.");
+        return 1;
+    }
     uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera||(uintptr_t)loader->ResolveSymbol("GameClient::ConvertMapToScreenCoords")!=camera-0x187f70+0x184d70||
        loader->GetFieldOffset("GameClient","m_state")!=0x7e208)return 1;
     image=camera-0x187f70;
-    if((uintptr_t)loader->ResolveSymbol("Trigger_Server::GetType")!=image+0x2b91c0||
-       (uintptr_t)loader->ResolveSymbol("Waypoints_Server::GetType")!=image+0x2bb9f0||
-       (uintptr_t)loader->ResolveSymbol("Human_Template::GetType")!=image+0x1ee8a0)return 1;
+    native_trigger_type=(uintptr_t)loader->ResolveSymbol("Trigger_Server::GetType");
+    native_waypoints_type=(uintptr_t)loader->ResolveSymbol("Waypoints_Server::GetType");
+    native_human_template_type=(uintptr_t)loader->ResolveSymbol("Human_Template::GetType");
+    if(native_trigger_type!=image+0x2b91c0||native_waypoints_type!=image+0x2bb9f0||
+       native_human_template_type!=image+0x1ee8a0)return 1;
     const wchar_t *dir=loader->GetConfigDir();if(!dir||wcslen(dir)+13>=MAX_PATH)return 1;
     swprintf(overlay_config,MAX_PATH,L"%lssettings.ini",dir);
     overlay_enabled=GetPrivateProfileIntW(L"Overlay",L"Enabled",1,overlay_config)!=0;
