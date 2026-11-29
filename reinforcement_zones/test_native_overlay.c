@@ -7,6 +7,8 @@ _Static_assert(sizeof(Entry)==24,"scanner entry protocol");
 _Static_assert(sizeof(Source)==16,"scanner source protocol");
 static wchar_t test_directory[MAX_PATH];
 static unsigned subscriptions,published,options_added;
+static uint32_t mock_version=112;
+static uint32_t mock_game_version(void){return mock_version;}
 static DK2ML_Option enabled_option;
 static void mock_log(const char *fmt,...){(void)fmt;}
 static const wchar_t *mock_config(void){return test_directory;}
@@ -126,12 +128,37 @@ static void test_discovery(void){
     human[0x100]=0;unresolved=0;
     assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&!entry_count);
 }
+static void test_expanded_pool(void){
+    static unsigned char server[0x2e8+8*MAX_SERVER_ENTITY_LIMIT];
+    unsigned char trigger[0x220]={0},route[0x190]={0},human[0x108]={0};
+    uintptr_t tv[]={0,native_trigger_type},wv[]={0,native_waypoints_type},hv[]={native_human_template_type,0};
+    uint32_t target=11999;
+    float point[3]={5,0,9},detail[3]={0,1,1.2f};
+    put_ptr(server,0x28,server);
+    put_ptr(human,0,hv);human[0x100]=1;
+    put_ptr(trigger,0,tv);put_ptr(trigger,0x58,&target);trigger[0x60]=1;
+    put_ptr(trigger,0x120,human);trigger[0x150]=1;
+    put_ptr(route,0,wv);put_ptr(route,0x168,point);route[0x170]=1;
+    put_ptr(route,0x180,detail);route[0x188]=1;
+    put_ptr(server,0x2e8+8*11998,trigger);put_ptr(server,0x2e8+8*target,route);
+    unsigned unresolved=0;
+    native_pool_limit=MAX_SERVER_ENTITY_LIMIT;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved);
+    assert(entry_count==1&&sources[0].id==11998);
+    native_pool_limit=SERVER_ENTITY_LIMIT;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&!entry_count);
+    native_pool_limit=MAX_SERVER_ENTITY_LIMIT+1;
+    assert(!discover_reinforcements((uintptr_t)server,&unresolved));
+    native_pool_limit=SERVER_ENTITY_LIMIT;
+}
 static void put_int(unsigned char *object,unsigned offset,int value){memcpy(object+offset,&value,4);}
 int main(void){
     wchar_t temp[MAX_PATH],unique[MAX_PATH];assert(GetTempPathW(MAX_PATH,temp));assert(GetTempFileNameW(temp,L"r5o",0,unique));assert(DeleteFileW(unique));assert(CreateDirectoryW(unique,NULL));
     swprintf(test_directory,MAX_PATH,L"%ls\\",unique);
     DK2ML_API loader={0};loader.apiVersion=3;loader.ResolveSymbol=mock_resolve;loader.GetFieldOffset=mock_field;loader.GetConfigDir=mock_config;
-    loader.Log=mock_log;loader.AddOption=mock_add;loader.PublishInterface=mock_publish;loader.Subscribe=mock_subscribe;loader.CreateSafeHook=mock_hook;loader.EnableHook=mock_enable;
+    loader.GetGameVersion=mock_game_version;loader.Log=mock_log;loader.AddOption=mock_add;loader.PublishInterface=mock_publish;loader.Subscribe=mock_subscribe;loader.CreateSafeHook=mock_hook;loader.EnableHook=mock_enable;
+    mock_version=113;assert(gameplay_overlay_init(&loader,NULL)!=0);assert(!subscriptions&&!published&&!options_added);
+    mock_version=112;
     assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==2&&overlay_enabled);
     *(bool*)enabled_option.value=false;enabled_option.onChange(&enabled_option,NULL);
     assert(!overlay_enabled&&GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==0);
@@ -155,6 +182,7 @@ int main(void){
     assert(live_source((uintptr_t)server,&source,9000,&seconds)&&seconds==-1);
     vtable[1]=0;assert(live_source((uintptr_t)server,&source,9000,&seconds));
     test_discovery();
+    test_expanded_pool();
     test_render();
     test_world_projection();
     test_menu();
