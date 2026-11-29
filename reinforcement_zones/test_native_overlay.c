@@ -68,6 +68,17 @@ static void test_menu(void){
     simulate_menu_open=true;assert(marker_menu_blocks_render());
     free(fixture);image=saved_image;
 }
+static void test_world_projection(void){
+    const float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    const MarkerProjection viewport={10,20,100,200};
+    const float center[3]={0,0,0},upper_right[3]={1,1,0},invalid[3]={NAN,0,0};
+    MarkerVec2 out;
+    assert(marker_project_world(center,identity,identity,&viewport,&out)&&out.x==60&&out.y==120);
+    assert(marker_project_world(upper_right,identity,identity,&viewport,&out)&&out.x==110&&out.y==220);
+    assert(!marker_project_world(invalid,identity,identity,&viewport,&out));
+    float behind[16];memcpy(behind,identity,sizeof behind);behind[15]=-1;
+    assert(!marker_project_world(center,identity,behind,&viewport,&out));
+}
 static void test_render(void){
     project_point=mock_project;draw_polyline=mock_polyline;draw_line=mock_line;draw_text=mock_text;
     const MarkerViewport view={{0,0},{100,100}};
@@ -145,6 +156,7 @@ int main(void){
     vtable[1]=0;assert(live_source((uintptr_t)server,&source,9000,&seconds));
     test_discovery();
     test_render();
+    test_world_projection();
     test_menu();
     gameplay_overlay_shutdown();assert(DeleteFileW(overlay_config));assert(RemoveDirectoryW(unique));
     puts("PASS: in-game render submission, Escape-menu visibility, one projection per icon, countdown text and clipping, native discovery, grouped markers, rings, reverse links, registration/settings, same-map reset, first-wave and repeat countdown/completion and conservative unknown-source handling.");
