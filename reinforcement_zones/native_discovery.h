@@ -1,5 +1,5 @@
 /* Native layouts audited against Trigger_Server::Trigger and Waypoints::SerializeRead. */
-enum { SERVER_ENTITY_LIMIT=8000, MAX_ENTITY_TARGETS=4096, SPAWN_SLOTS=6 };
+enum { SERVER_ENTITY_LIMIT=8000, MAX_SERVER_ENTITY_LIMIT=12000, MAX_ENTITY_TARGETS=4096, SPAWN_SLOTS=6 };
 
 static uintptr_t discovery_type(uintptr_t object){
     uintptr_t vtable=0, type=0;
@@ -12,7 +12,7 @@ static uintptr_t discovery_type(uintptr_t object){
 static bool discovery_human_template(uintptr_t object){
     uintptr_t vtable=0, type=0;
     return read_memory(object,&vtable,sizeof vtable) &&
-           read_memory(vtable,&type,sizeof type) && type==image+0x1ee8a0;
+           read_memory(vtable,&type,sizeof type) && type==native_human_template_type;
 }
 
 static bool discovery_targets(uintptr_t entity, uintptr_t *ids, int32_t *count){
@@ -82,26 +82,28 @@ static bool discovery_add(Entry entry, Source source, unsigned *source_count){
 }
 
 static bool discover_reinforcements(uintptr_t server,unsigned *unresolved){
-    uintptr_t map=0, entities[SERVER_ENTITY_LIMIT];
-    bool referenced[SERVER_ENTITY_LIMIT]={0};
-    if(!read_memory(server+0x28,&map,sizeof map)||!map||
-       !read_memory(server+0x2e8,entities,sizeof entities))return false;
+    uintptr_t map=0, entities[MAX_SERVER_ENTITY_LIMIT];
+    bool referenced[MAX_SERVER_ENTITY_LIMIT]={0};
+    const unsigned limit=native_pool_limit;
+    if(limit<2||limit>MAX_SERVER_ENTITY_LIMIT||
+       !read_memory(server+0x28,&map,sizeof map)||!map||
+       !read_memory(server+native_pool_offset,entities,limit*sizeof entities[0]))return false;
     // Reverse links matter even when the referencing entity is not a spawn trigger.
-    for(unsigned id=1;id<SERVER_ENTITY_LIMIT;++id){
+    for(unsigned id=1;id<limit;++id){
         uintptr_t list;
         int32_t count;
         if(!entities[id]||!discovery_targets(entities[id],&list,&count))continue;
         for(int32_t j=0;j<count;++j){
             uint32_t target;
             if(!read_memory(list+4*(uintptr_t)j,&target,sizeof target))break;
-            if(target<SERVER_ENTITY_LIMIT)referenced[target]=true;
+            if(target<limit)referenced[target]=true;
         }
     }
     entry_count=0;
     unsigned source_count=0;
-    for(unsigned id=1;id<SERVER_ENTITY_LIMIT;++id){
+    for(unsigned id=1;id<limit;++id){
         uintptr_t trigger=entities[id];
-        if(discovery_type(trigger)!=image+0x2b91c0||!discovery_hostile_spawn(trigger))continue;
+        if(discovery_type(trigger)!=native_trigger_type||!discovery_hostile_spawn(trigger))continue;
         uintptr_t list;
         int32_t count;
         float origin[3];
@@ -111,7 +113,7 @@ static bool discover_reinforcements(uintptr_t server,unsigned *unresolved){
             for(int32_t j=0;j<count;++j){
                 uint32_t target;
                 if(!read_memory(list+4*(uintptr_t)j,&target,sizeof target))break;
-                if(target>=SERVER_ENTITY_LIMIT||discovery_type(entities[target])!=image+0x2bb9f0)continue;
+                if(target>=limit||discovery_type(entities[target])!=native_waypoints_type)continue;
                 Entry entry={0};
                 Source source={id,origin[0],origin[2],referenced[id]};
                 if(discovery_entry(entities[target],&entry)&&discovery_add(entry,source,&source_count))found=true;
