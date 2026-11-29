@@ -9,6 +9,23 @@ static void (*draw_text)(void *,void *,float,MarkerVec2,uint32_t,const float *,c
 static project_fn project_point;
 static bool (*game_menu_open)(void *);
 
+/* World-camera projection, extracted from the tested QOL 1.13 approach.
+ * The caller must supply audited matrices and viewport data. Deliberately
+ * not used by the existing 112 native rendering path. */
+static inline bool marker_project_world(const float world[3],const float view[16],
+                                        const float projection[16],const MarkerProjection *viewport,
+                                        MarkerVec2 *out){
+    float eye[4],clip[4];
+    for(unsigned i=0;i<4;i++)
+        eye[i]=view[i*4]*world[0]+view[i*4+1]*world[1]+view[i*4+2]*world[2]+view[i*4+3];
+    for(unsigned i=0;i<4;i++)
+        clip[i]=projection[i*4]*eye[0]+projection[i*4+1]*eye[1]+projection[i*4+2]*eye[2]+projection[i*4+3]*eye[3];
+    if(!isfinite(clip[3])||clip[3]<=0||viewport->width<=0||viewport->height<=0)return false;
+    out->x=viewport->left+viewport->width*(0.5f*(clip[0]/clip[3]+1.0f));
+    out->y=viewport->bottom+viewport->height*(0.5f*(clip[1]/clip[3]+1.0f));
+    return isfinite(out->x)&&isfinite(out->y)&&fabsf(out->x)<=32768&&fabsf(out->y)<=32768;
+}
+
 static bool marker_screen(uintptr_t client,const MarkerViewport *view,const MarkerProjection *projection,
                           const float position[3],MarkerVec2 *out){
     float point[2];
