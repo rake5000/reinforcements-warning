@@ -126,7 +126,7 @@ static int marker_render_pre(DK2ML_Regs *regs,void *user){
     return DK2ML_CALL_ORIGINAL;
 }
 
-static bool install_marker_render(const DK2ML_API *loader){
+static void *resolve_marker_render(const DK2ML_API *loader){
     void *render=loader->ResolveSymbol("ImGui::Render");
     viewport_draw_list=(void *)loader->ResolveSymbol("GetViewportDrawList");
     draw_polyline=(void *)loader->ResolveSymbol("ImDrawList::AddPolyline");
@@ -137,7 +137,11 @@ static bool install_marker_render(const DK2ML_API *loader){
     if((uintptr_t)render!=image+0x2d5bc0||(uintptr_t)viewport_draw_list!=image+0x2d1cc0||
        (uintptr_t)draw_polyline!=image+0x2edcd0||(uintptr_t)draw_line!=image+0x2efee0||
        (uintptr_t)draw_text!=image+0x2f49d0||(uintptr_t)game_menu_open!=image+0xfb320||(uintptr_t)project_point!=image+0x184d70)
-        return false;
+        return NULL;
+    return render;
+}
+
+static bool install_marker_render(const DK2ML_API *loader,void *render){
     return loader->CreateSafeHook(render,marker_render_pre,NULL,NULL)==DK2ML_OK &&
            loader->EnableHook(render)==DK2ML_OK;
 }

@@ -6,7 +6,8 @@
 _Static_assert(sizeof(Entry)==24,"scanner entry protocol");
 _Static_assert(sizeof(Source)==16,"scanner source protocol");
 static wchar_t test_directory[MAX_PATH];
-static unsigned subscriptions,published,options_added;
+static unsigned subscriptions,published,options_added,hooks_created,hooks_enabled;
+static bool missing_render_symbol;
 static uint32_t mock_version=112;
 static uint32_t mock_game_version(void){return mock_version;}
 static DK2ML_Option enabled_option;
@@ -22,7 +23,7 @@ static void *mock_resolve(const char *name){
     if(!strcmp(name,"GetViewportDrawList"))return (void*)(uintptr_t)0x12d1cc0;
     if(!strcmp(name,"ImDrawList::AddPolyline"))return (void*)(uintptr_t)0x12edcd0;
     if(!strcmp(name,"ImDrawList::AddLine"))return (void*)(uintptr_t)0x12efee0;
-    if(!strcmp(name,"ImFont::RenderText"))return (void*)(uintptr_t)0x12f49d0;
+    if(!strcmp(name,"ImFont::RenderText"))return missing_render_symbol?NULL:(void*)(uintptr_t)0x12f49d0;
     if(!strcmp(name,"GameGUI::IsAnyMenuOpened"))return (void*)(uintptr_t)0x10fb320;
     return NULL;
 }
@@ -53,10 +54,10 @@ static void mock_text(void *font,void *list,float size,MarkerVec2 pos,uint32_t c
            end-begin==2&&!strcmp(begin,"9s")&&wrap==0&&!fine);++labels;
 }
 static DK2ML_Status mock_hook(void *target,DK2ML_PreFn pre,DK2ML_PostFn post,void *user){
-    assert(target==(void*)(image+0x2d5bc0)&&pre==marker_render_pre&&!post&&!user);return DK2ML_OK;
+    assert(target==(void*)(image+0x2d5bc0)&&pre==marker_render_pre&&!post&&!user);++hooks_created;return DK2ML_OK;
 }
 static DK2ML_Status mock_enable(void *target){
-    assert(target==(void*)(image+0x2d5bc0));return DK2ML_OK;
+    assert(target==(void*)(image+0x2d5bc0));++hooks_enabled;return DK2ML_OK;
 }
 static bool simulate_menu_open;
 static bool mock_menu_open(void *gui){assert(gui==(void*)1);return simulate_menu_open;}
@@ -157,9 +158,14 @@ int main(void){
     swprintf(test_directory,MAX_PATH,L"%ls\\",unique);
     DK2ML_API loader={0};loader.apiVersion=3;loader.ResolveSymbol=mock_resolve;loader.GetFieldOffset=mock_field;loader.GetConfigDir=mock_config;
     loader.GetGameVersion=mock_game_version;loader.Log=mock_log;loader.AddOption=mock_add;loader.PublishInterface=mock_publish;loader.Subscribe=mock_subscribe;loader.CreateSafeHook=mock_hook;loader.EnableHook=mock_enable;
-    mock_version=113;assert(gameplay_overlay_init(&loader,NULL)!=0);assert(!subscriptions&&!published&&!options_added);
-    mock_version=112;
-    assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==2&&overlay_enabled);
+    mock_version=113;assert(gameplay_overlay_init(&loader,NULL)!=0);
+    mock_version=114;assert(gameplay_overlay_init(&loader,NULL)!=0);
+    mock_version=112;loader.GetGameVersion=NULL;assert(gameplay_overlay_init(&loader,NULL)!=0);
+    loader.GetGameVersion=mock_game_version;
+    missing_render_symbol=true;assert(gameplay_overlay_init(&loader,NULL)!=0);
+    assert(!subscriptions&&!published&&!options_added&&!hooks_created&&!hooks_enabled);
+    missing_render_symbol=false;
+    assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==2&&overlay_enabled&&hooks_created==1&&hooks_enabled==1);
     *(bool*)enabled_option.value=false;enabled_option.onChange(&enabled_option,NULL);
     assert(!overlay_enabled&&GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==0);
     *(bool*)enabled_option.value=true;enabled_option.onChange(&enabled_option,NULL);

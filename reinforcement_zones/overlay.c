@@ -508,8 +508,8 @@ static void overlay_map_loaded(const DK2ML_Event *event,void *user){
 int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     (void)info;native_api=loader;
     if(!loader||loader->apiVersion<3||GetModuleHandleW(L"DK2ReinforcementOverlay.addon64"))return 1;
-    if(loader->GetGameVersion&&loader->GetGameVersion()!=112){
-        loader->Log("Reinforcements Warning: 1.13 preparation only; server and render layouts not verified. See PORTING_113.md.");
+    if(!loader->GetGameVersion||loader->GetGameVersion()!=112){
+        loader->Log("Reinforcements Warning: unsupported native layout; only 112 is currently audited. See PORTING_113.md.");
         return 1;
     }
     uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
@@ -521,6 +521,9 @@ int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     native_human_template_type=(uintptr_t)loader->ResolveSymbol("Human_Template::GetType");
     if(native_trigger_type!=image+0x2b91c0||native_waypoints_type!=image+0x2bb9f0||
        native_human_template_type!=image+0x1ee8a0)return 1;
+    /* Validate every required render binding before registering settings or events. */
+    void *render=resolve_marker_render(loader);
+    if(!render)return 1;
     const wchar_t *dir=loader->GetConfigDir();if(!dir||wcslen(dir)+13>=MAX_PATH)return 1;
     swprintf(overlay_config,MAX_PATH,L"%lssettings.ini",dir);
     overlay_enabled=GetPrivateProfileIntW(L"Overlay",L"Enabled",1,overlay_config)!=0;
@@ -534,7 +537,7 @@ int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     if(loader->AddOption(&option)!=DK2ML_OK||
        loader->PublishInterface("Rake5000.Settings.ReinforcementOverlay",R5K_SETTINGS_API_VERSION,&overlay_settings)!=DK2ML_OK||
        loader->Subscribe(DK2ML_EVENT_MAP_LOADED,overlay_map_loaded,NULL)!=DK2ML_OK||
-       !install_marker_render(loader))return 1;
+       !install_marker_render(loader,render))return 1;
     loader->Log("Native Reinforcement Overlay ready; renders reinforcement entries in the game UI.");return 0;
 }
 void gameplay_overlay_shutdown(void){cleanup_overlay();}
