@@ -55,14 +55,14 @@ static int mock_field(const char *type,const char *name){
             return modern_fields[i].offset+(bad_field?1:0);
     return -1;
 }
-static int mock_type_size(const char *type){
+static uint32_t mock_type_size(const char *type){
     if(!strcmp(type,"GameCommon"))return 516616;
     if(!strcmp(type,"GameServer"))return 639176;
     if(!strcmp(type,"Entity_Server"))return 280;
     if(!strcmp(type,"Trigger_Server"))return 520;
     if(!strcmp(type,"Waypoints_Server"))return 400;
     if(!strcmp(type,"ImGuiContext"))return 25048;
-    return -1;
+    return 0;
 }
 static DK2ML_Status mock_add(const DK2ML_Option *option){options_added++;if(option->value==&overlay_enabled)enabled_option=*option;return DK2ML_OK;}
 static DK2ML_Status mock_publish(const char *name,uint32_t version,const void *interface){
