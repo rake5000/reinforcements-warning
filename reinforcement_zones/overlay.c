@@ -12,7 +12,25 @@
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 static const DK2ML_API *native_api;
 static bool overlay_enabled=true;
-static bool game_113;
+/* Independent symbol identities from archived 113/114 PDBs. No global
+ * relocation delta is used. 114 font symbols are resolved by name and
+ * independently verified against the exact image by the private audit. */
+typedef struct {
+    unsigned version, timestamp, image_size, camera;
+    unsigned client, server, gui, imgui, trigger, waypoints, human;
+    unsigned render, viewport_list, polyline, line, menu, measure, glyph;
+} NativeModernProfile;
+static const NativeModernProfile profile_113={
+    113,0x6b0b39d0,0x14c6000,0x1920e0,
+    0x105d3f0,0x105f398,0x10315c8,0x105f3e0,0x2e0c40,0x2e38e0,0x201df0,
+    0x2ff800,0x2fc350,0x316480,0x318080,0x109080,0x31f1a0,0x31f550
+};
+static const NativeModernProfile profile_114={
+    114,0x6b0f18c3,0x14c6000,0x1924d0,
+    0x105d400,0x105f3b8,0x10315d8,0x105f400,0x2e13f0,0x2e4090,0x2025c0,
+    0x2fffb0,0x2fcb00,0x316c30,0x318830,0x1095b0,0,0
+};
+static const NativeModernProfile *modern_profile;
 static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
 static uintptr_t trigger_type,waypoints_type,human_template_type;
 static unsigned entity_capacity=8000;
@@ -551,9 +569,8 @@ static void overlay_map_loaded(const DK2ML_Event *event,void *user){
     (void)event;(void)user;
     current_map=0;entry_count=0;scan_started=false;
 }
-// PDB fields shared by 112 and 113 that the 113 path reads directly.
-static bool audit_113_layout(const DK2ML_API *loader){
-    static const struct {const char *type,*field;int offset;} fields[]={
+// PDB fields used by the modern native path.
+static const struct {const char *type,*field;int offset;} modern_fields[]={
         {"GameCommon","m_gameTime",8},{"GameCommon","m_pMap",40},
         {"GameCommon","m_entityPool",744},{"GameClient","m_state",516616},
         {"GameClient","m_camera",1077908},{"GameClient","m_viewport",1078660},
@@ -572,42 +589,64 @@ static bool audit_113_layout(const DK2ML_API *loader){
         {"ImGuiContext","FrameCount",15784},{"ImGuiContext","FrameCountRendered",15792},
         {"ImGuiContext","Viewports",16424},{"ImGuiViewport","Pos",4},{"ImGuiViewport","Size",12},
         {"ImDrawList","_Data",56},{"ImDrawListSharedData","Font",8}
-    };
-    if(!loader->GetTypeSize||loader->GetTypeSize("GameCommon")!=516616||
+};
+static bool audit_modern_layout(const DK2ML_API *loader){
+    if(!loader->GetTypeSize||!loader->GetFieldOffset||loader->GetTypeSize("GameCommon")!=516616||
        loader->GetTypeSize("GameServer")!=639176||loader->GetTypeSize("Entity_Server")!=280||
        loader->GetTypeSize("Trigger_Server")!=520||loader->GetTypeSize("Waypoints_Server")!=400||
        loader->GetTypeSize("ImGuiContext")!=25048)return false;
-    for(unsigned i=0;i<sizeof fields/sizeof fields[0];++i){
-        int found=loader->GetFieldOffset(fields[i].type,fields[i].field);
-        if(found!=fields[i].offset){
+    for(unsigned i=0;i<sizeof modern_fields/sizeof modern_fields[0];++i){
+        int found=loader->GetFieldOffset(modern_fields[i].type,modern_fields[i].field);
+        if(found!=modern_fields[i].offset){
             loader->Log("Reinforcements layout mismatch: %s::%s = %d, expected %d",
-                        fields[i].type,fields[i].field,found,fields[i].offset);
+                        modern_fields[i].type,modern_fields[i].field,found,modern_fields[i].offset);
             return false;
         }
     }
     return true;
 }
 
+static bool modern_image_matches(const NativeModernProfile *profile){
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS64 nt;
+    return read_memory(image,&dos,sizeof dos)&&dos.e_magic==IMAGE_DOS_SIGNATURE&&
+        dos.e_lfanew>0&&dos.e_lfanew<4096&&
+        read_memory(image+(uintptr_t)dos.e_lfanew,&nt,sizeof nt)&&
+        nt.Signature==IMAGE_NT_SIGNATURE&&nt.FileHeader.Machine==IMAGE_FILE_MACHINE_AMD64&&
+        nt.OptionalHeader.Magic==IMAGE_NT_OPTIONAL_HDR64_MAGIC&&
+        nt.FileHeader.TimeDateStamp==profile->timestamp&&
+        nt.OptionalHeader.SizeOfImage==profile->image_size;
+}
+
 static bool bind_game(const DK2ML_API *loader){
     unsigned version=loader->GetGameVersion?loader->GetGameVersion():0;
-    if(version!=112&&version!=113)return false;
-    game_113=version==113;
+    modern_profile=version==113?&profile_113:version==114?&profile_114:NULL;
+    if(version!=112&&!modern_profile)return false;
+    if(!loader->ResolveSymbol||!loader->GetFieldOffset)return false;
     uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
-    if(!camera)return false;
-    image=camera-(game_113?0x1920e0:0x187f70);
+    unsigned camera_rva=modern_profile?modern_profile->camera:0x187f70;
+    if(camera<=camera_rva)return false;
+    image=camera-camera_rva;
     trigger_type=(uintptr_t)loader->ResolveSymbol("Trigger_Server::GetType");
     waypoints_type=(uintptr_t)loader->ResolveSymbol("Waypoints_Server::GetType");
     human_template_type=(uintptr_t)loader->ResolveSymbol("Human_Template::GetType");
     if(!trigger_type||!waypoints_type||!human_template_type)return false;
-    if(game_113){
-        if(!audit_113_layout(loader))return false;
+    if(modern_profile){
+        const NativeModernProfile *profile=modern_profile;
+        if(!modern_image_matches(profile)){
+            loader->Log("Reinforcements Warning: game image identity differs from audited build %u.",version);
+            return false;
+        }
+        if(!audit_modern_layout(loader))return false;
         client_slot=(uintptr_t)loader->ResolveSymbol("g_pGameClient");
         server_slot=(uintptr_t)loader->ResolveSymbol("g_pGameServer");
         gui_slot=(uintptr_t)loader->ResolveSymbol("g_pGameGUI");
         imgui_slot=(uintptr_t)loader->ResolveSymbol("GImGui");
         entity_capacity=12000;
-        return client_slot==image+0x105d3f0&&server_slot==image+0x105f398&&
-               gui_slot==image+0x10315c8&&imgui_slot==image+0x105f3e0;
+        return client_slot==image+profile->client&&server_slot==image+profile->server&&
+               gui_slot==image+profile->gui&&imgui_slot==image+profile->imgui&&
+               trigger_type==image+profile->trigger&&waypoints_type==image+profile->waypoints&&
+               human_template_type==image+profile->human;
     }
     client_slot=image+0xff0ea8;server_slot=image+0xff2838;
     gui_slot=image+0xfe71a8;imgui_slot=image+0xff2d48;
@@ -624,6 +663,8 @@ int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
         loader->Log("Reinforcements Warning: unsupported game or layout.");
         return 1;
     }
+    void *render=resolve_marker_render(loader);
+    if(!render)return 1;
     const wchar_t *dir=loader->GetConfigDir();if(!dir||wcslen(dir)+13>=MAX_PATH)return 1;
     swprintf(overlay_config,MAX_PATH,L"%lssettings.ini",dir);
     for(unsigned i=0;i<sizeof overlay_options/sizeof overlay_options[0];++i)
@@ -642,7 +683,7 @@ int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     }
     if(loader->PublishInterface("Rake5000.Settings.ReinforcementOverlay",R5K_SETTINGS_API_VERSION,&overlay_settings)!=DK2ML_OK||
        loader->Subscribe(DK2ML_EVENT_MAP_LOADED,overlay_map_loaded,NULL)!=DK2ML_OK||
-       !install_marker_render(loader))return 1;
+       !install_marker_render(loader,render))return 1;
     loader->Log("Native Reinforcement Overlay ready; renders reinforcement entries in the game UI.");return 0;
 }
 void gameplay_overlay_shutdown(void){cleanup_overlay();}

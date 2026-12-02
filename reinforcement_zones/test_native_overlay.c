@@ -6,11 +6,34 @@
 _Static_assert(sizeof(Entry)==24,"scanner entry protocol");
 _Static_assert(sizeof(Source)==16,"scanner source protocol");
 static wchar_t test_directory[MAX_PATH];
-static unsigned subscriptions,published,options_added;
+static unsigned subscriptions,published,options_added,hooks_created,hooks_enabled;
+static unsigned mock_game_version=112;
+static uintptr_t mock_image;
+static bool missing_render_symbol,bad_field;
 static DK2ML_Option enabled_option;
 static void mock_log(const char *fmt,...){(void)fmt;}
 static const wchar_t *mock_config(void){return test_directory;}
 static void *mock_resolve(const char *name){
+    if(mock_game_version==113||mock_game_version==114){
+        const bool newer=mock_game_version==114;
+        static const struct {const char *name;unsigned r113,r114;} symbols[]={
+            {"GameClient::UpdateCamera",0x1920e0,0x1924d0},
+            {"g_pGameClient",0x105d3f0,0x105d400},{"g_pGameServer",0x105f398,0x105f3b8},
+            {"g_pGameGUI",0x10315c8,0x10315d8},{"GImGui",0x105f3e0,0x105f400},
+            {"Trigger_Server::GetType",0x2e0c40,0x2e13f0},
+            {"Waypoints_Server::GetType",0x2e38e0,0x2e4090},
+            {"Human_Template::GetType",0x201df0,0x2025c0},
+            {"ImGui::Render",0x2ff800,0x2fffb0},{"GetViewportDrawList",0x2fc350,0x2fcb00},
+            {"ImDrawList::AddPolyline",0x316480,0x316c30},{"ImDrawList::AddLine",0x318080,0x318830},
+            {"GameGUI::IsAnyMenuOpened",0x109080,0x1095b0},
+            /* 114 font identities in this fixture are synthetic until the private audit. */
+            {"ImFont::CalcTextSizeA",0x31f1a0,0x320000},{"ImFont::RenderChar",0x31f550,0x320100}
+        };
+        if(missing_render_symbol&&!strcmp(name,"ImFont::RenderChar"))return NULL;
+        for(unsigned i=0;i<sizeof symbols/sizeof symbols[0];++i)
+            if(!strcmp(name,symbols[i].name))return (void*)(mock_image+(newer?symbols[i].r114:symbols[i].r113));
+        return NULL;
+    }
     if(!strcmp(name,"GameClient::UpdateCamera"))return (void*)(uintptr_t)0x1187f70;
     if(!strcmp(name,"GameClient::ConvertMapToScreenCoords"))return (void*)(uintptr_t)0x1184d70;
     if(!strcmp(name,"Trigger_Server::GetType"))return (void*)(uintptr_t)0x12b91c0;
@@ -20,12 +43,27 @@ static void *mock_resolve(const char *name){
     if(!strcmp(name,"GetViewportDrawList"))return (void*)(uintptr_t)0x12d1cc0;
     if(!strcmp(name,"ImDrawList::AddPolyline"))return (void*)(uintptr_t)0x12edcd0;
     if(!strcmp(name,"ImDrawList::AddLine"))return (void*)(uintptr_t)0x12efee0;
-    if(!strcmp(name,"ImFont::RenderText"))return (void*)(uintptr_t)0x12f49d0;
+    if(!strcmp(name,"ImFont::RenderText"))return missing_render_symbol?NULL:(void*)(uintptr_t)0x12f49d0;
     if(!strcmp(name,"GameGUI::IsAnyMenuOpened"))return (void*)(uintptr_t)0x10fb320;
     return NULL;
 }
-static uint32_t mock_version(void){return 112;}
-static int mock_field(const char *type,const char *name){(void)type;(void)name;return 0x7e208;}
+static uint32_t mock_version(void){return mock_game_version;}
+static int mock_field(const char *type,const char *name){
+    if(mock_game_version==112)return 0x7e208;
+    for(unsigned i=0;i<sizeof modern_fields/sizeof modern_fields[0];++i)
+        if(!strcmp(type,modern_fields[i].type)&&!strcmp(name,modern_fields[i].field))
+            return modern_fields[i].offset+(bad_field?1:0);
+    return -1;
+}
+static int mock_type_size(const char *type){
+    if(!strcmp(type,"GameCommon"))return 516616;
+    if(!strcmp(type,"GameServer"))return 639176;
+    if(!strcmp(type,"Entity_Server"))return 280;
+    if(!strcmp(type,"Trigger_Server"))return 520;
+    if(!strcmp(type,"Waypoints_Server"))return 400;
+    if(!strcmp(type,"ImGuiContext"))return 25048;
+    return -1;
+}
 static DK2ML_Status mock_add(const DK2ML_Option *option){options_added++;if(option->value==&overlay_enabled)enabled_option=*option;return DK2ML_OK;}
 static DK2ML_Status mock_publish(const char *name,uint32_t version,const void *interface){
     assert(!strcmp(name,"Rake5000.Settings.ReinforcementOverlay")&&version==1&&interface==&overlay_settings);published++;return DK2ML_OK;
@@ -52,10 +90,12 @@ static void mock_text(void *font,void *list,float size,MarkerVec2 pos,uint32_t c
            end-begin==2&&!strcmp(begin,"9s")&&wrap==0&&!fine);++labels;
 }
 static DK2ML_Status mock_hook(void *target,DK2ML_PreFn pre,DK2ML_PostFn post,void *user){
-    assert(target==(void*)(image+0x2d5bc0)&&pre==marker_render_pre&&!post&&!user);return DK2ML_OK;
+    unsigned rva=mock_game_version==114?0x2fffb0:mock_game_version==113?0x2ff800:0x2d5bc0;
+    assert(target==(void*)(image+rva)&&pre==marker_render_pre&&!post&&!user);++hooks_created;return DK2ML_OK;
 }
 static DK2ML_Status mock_enable(void *target){
-    assert(target==(void*)(image+0x2d5bc0));return DK2ML_OK;
+    unsigned rva=mock_game_version==114?0x2fffb0:mock_game_version==113?0x2ff800:0x2d5bc0;
+    assert(target==(void*)(image+rva));++hooks_enabled;return DK2ML_OK;
 }
 static bool simulate_menu_open;
 static bool mock_menu_open(void *gui){assert(gui==(void*)1);return simulate_menu_open;}
@@ -79,13 +119,16 @@ static void test_113_projection(void){
     memcpy(client+0x107294+180,identity,sizeof identity);
     const float world[3]={0.5f,0.5f,0};
     MarkerVec2 screen;
-    game_113=true;
+    modern_profile=&profile_113;
+    assert(marker_screen((uintptr_t)client,&viewport,&projection,world,&screen));
+    assert(screen.x==164&&screen.y==71);
+    modern_profile=&profile_114;
     assert(marker_screen((uintptr_t)client,&viewport,&projection,world,&screen));
     assert(screen.x==164&&screen.y==71);
     const float zero=0;
     memcpy(client+0x107294+180+15*4,&zero,sizeof zero);
     assert(!marker_screen((uintptr_t)client,&viewport,&projection,world,&screen));
-    game_113=false;
+    modern_profile=NULL;
     free(client);
 }
 
@@ -164,6 +207,14 @@ static void test_discovery(void){
     assert(discover_reinforcements((uintptr_t)server,&unresolved)&&unresolved==1&&entry_count==1);
     entity_capacity=12000;unresolved=0;
     assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&entry_count==2);
+    put_ptr(server,0x2e8+8*3,NULL);
+    put_ptr(server,0x2e8+8*11998,trigger[2]);
+    put_ptr(server,0x2e8+8*11999,route[2]);
+    links[2]=11999;unresolved=0;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&entry_count==2&&sources[2].id==11998);
+    entity_capacity=SERVER_ENTITY_LIMIT+1;
+    assert(!discover_reinforcements((uintptr_t)server,&unresolved));
+    put_ptr(server,0x2e8+8*11998,NULL);put_ptr(server,0x2e8+8*3,trigger[2]);
     entity_capacity=saved_capacity;
     links[2]=SERVER_ENTITY_LIMIT;
     assert(discover_reinforcements((uintptr_t)server,&unresolved)&&unresolved==1&&entry_count==1);
@@ -171,11 +222,46 @@ static void test_discovery(void){
     assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&!entry_count);
 }
 static void put_int(unsigned char *object,unsigned offset,int value){memcpy(object+offset,&value,4);}
+static void reset_registration_counts(void){
+    subscriptions=published=options_added=hooks_created=hooks_enabled=0;
+}
+static void assert_no_registration(void){
+    assert(!subscriptions&&!published&&!options_added&&!hooks_created&&!hooks_enabled);
+}
+static void test_modern_bindings(DK2ML_API *loader){
+    unsigned char *fixture=calloc(1,4096);assert(fixture);
+    mock_image=(uintptr_t)fixture;
+    IMAGE_DOS_HEADER dos={0};dos.e_magic=IMAGE_DOS_SIGNATURE;dos.e_lfanew=0x100;
+    memcpy(fixture,&dos,sizeof dos);
+    IMAGE_NT_HEADERS64 nt={0};nt.Signature=IMAGE_NT_SIGNATURE;
+    nt.FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;nt.OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+    nt.OptionalHeader.SizeOfImage=0x14c6000;
+    for(unsigned version=113;version<=114;++version){
+        mock_game_version=version;
+        nt.FileHeader.TimeDateStamp=0;
+        memcpy(fixture+0x100,&nt,sizeof nt);
+        assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();
+        nt.FileHeader.TimeDateStamp=version==113?0x6b0b39d0:0x6b0f18c3;
+        memcpy(fixture+0x100,&nt,sizeof nt);
+        bad_field=true;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();bad_field=false;
+        missing_render_symbol=true;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();missing_render_symbol=false;
+        assert(gameplay_overlay_init(loader,NULL)==0);
+        assert(entity_capacity==12000&&subscriptions==1&&published==1&&options_added==5&&hooks_created==1&&hooks_enabled==1);
+        reset_registration_counts();
+    }
+    mock_game_version=115;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();
+    loader->GetGameVersion=NULL;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();
+    loader->GetGameVersion=mock_version;mock_game_version=112;
+    missing_render_symbol=true;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();missing_render_symbol=false;
+    free(fixture);
+}
 int main(void){
     wchar_t temp[MAX_PATH],unique[MAX_PATH];assert(GetTempPathW(MAX_PATH,temp));assert(GetTempFileNameW(temp,L"r5o",0,unique));assert(DeleteFileW(unique));assert(CreateDirectoryW(unique,NULL));
     swprintf(test_directory,MAX_PATH,L"%ls\\",unique);
     DK2ML_API loader={0};loader.apiVersion=3;loader.GetGameVersion=mock_version;loader.ResolveSymbol=mock_resolve;loader.GetFieldOffset=mock_field;loader.GetConfigDir=mock_config;
     loader.Log=mock_log;loader.AddOption=mock_add;loader.PublishInterface=mock_publish;loader.Subscribe=mock_subscribe;loader.CreateSafeHook=mock_hook;loader.EnableHook=mock_enable;
+    loader.GetTypeSize=mock_type_size;
+    test_modern_bindings(&loader);
     assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==5&&overlay_enabled&&show_countdown&&show_wave_size&&!show_repeat);
     *(bool*)enabled_option.value=false;enabled_option.onChange(&enabled_option,NULL);
     assert(!overlay_enabled&&GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==0);

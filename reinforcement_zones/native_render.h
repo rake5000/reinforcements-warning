@@ -48,7 +48,7 @@ static inline bool marker_project_world(const float world[3],const float view[16
 static bool marker_screen(uintptr_t client,const MarkerViewport *view,const MarkerProjection *projection,
                           const float position[3],MarkerVec2 *out){
     MarkerVec2 point;
-    if(game_113){
+    if(modern_profile){
         float matrices_view[16],matrices_projection[16];
         uintptr_t camera=client+0x107294;
         if(!read_memory(camera+48,matrices_view,sizeof matrices_view)||
@@ -130,7 +130,7 @@ static void format_marker_labels(const MarkerWave *marker,char first[64],char se
 static void marker_label(void *list,void *font,const MarkerViewport *view,MarkerVec2 center,
                          const char *label,float offset){
     if(!*label||!font)return;
-    if(game_113){
+    if(modern_profile){
         const float size=15;
         wchar_t chars[64];
         int length=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,label,-1,chars,64);
@@ -208,7 +208,7 @@ static int marker_render_pre(DK2ML_Regs *regs,void *user){
     if(marker_menu_blocks_render())return DK2ML_CALL_ORIGINAL;
     if(!read_memory(server_slot,&server,sizeof server)||!server||
        !read_memory(server+8,&now,sizeof now)||
-       !read_memory(client+(game_113?0x107584:0x10755c),&projection,sizeof projection)||projection.height<=0||
+       !read_memory(client+(modern_profile?0x107584:0x10755c),&projection,sizeof projection)||projection.height<=0||
        // Verified RIP-relative ImGui context slot and fields used by ImGui::Render.
        !read_memory(imgui_slot,&context,sizeof context)||!context||
        !read_memory(context+0x3da8,&frame,sizeof frame)||frame<=0||
@@ -242,7 +242,7 @@ static int marker_render_pre(DK2ML_Regs *regs,void *user){
     return DK2ML_CALL_ORIGINAL;
 }
 
-static bool install_marker_render(const DK2ML_API *loader){
+static void *resolve_marker_render(const DK2ML_API *loader){
     void *render=loader->ResolveSymbol("ImGui::Render");
     viewport_draw_list=(void *)loader->ResolveSymbol("GetViewportDrawList");
     draw_polyline=(void *)loader->ResolveSymbol("ImDrawList::AddPolyline");
@@ -251,22 +251,31 @@ static bool install_marker_render(const DK2ML_API *loader){
     game_menu_open=(void *)loader->ResolveSymbol("GameGUI::IsAnyMenuOpened");
     project_point=(void *)loader->ResolveSymbol("GameClient::ConvertMapToScreenCoords");
     if(!render||!viewport_draw_list||!draw_polyline||!draw_line||!game_menu_open)
-        return false;
-    if(game_113){
+        return NULL;
+    if(modern_profile){
+        const NativeModernProfile *profile=modern_profile;
         measure_text=(void *)loader->ResolveSymbol("ImFont::CalcTextSizeA");
         draw_glyph=(void *)loader->ResolveSymbol("ImFont::RenderChar");
-        if((uintptr_t)render!=image+0x2ff800||(uintptr_t)viewport_draw_list!=image+0x2fc350||
-           (uintptr_t)draw_polyline!=image+0x316480||(uintptr_t)draw_line!=image+0x318080||
-           (uintptr_t)game_menu_open!=image+0x109080||
-           (uintptr_t)measure_text!=image+0x31f1a0||(uintptr_t)draw_glyph!=image+0x31f550){
-            loader->Log("Reinforcements Warning: 1.13 rendering bindings differ.");
-            return false;
+        uintptr_t measure=(uintptr_t)measure_text,glyph=(uintptr_t)draw_glyph;
+        if((uintptr_t)render!=image+profile->render||(uintptr_t)viewport_draw_list!=image+profile->viewport_list||
+           (uintptr_t)draw_polyline!=image+profile->polyline||(uintptr_t)draw_line!=image+profile->line||
+           (uintptr_t)game_menu_open!=image+profile->menu||
+           measure<=image||measure-image>=profile->image_size||
+           glyph<=image||glyph-image>=profile->image_size||measure==glyph||
+           (profile->measure&&measure!=image+profile->measure)||
+           (profile->glyph&&glyph!=image+profile->glyph)){
+            loader->Log("Reinforcements Warning: %u rendering bindings differ.",profile->version);
+            return NULL;
         }
     }
-    if(!game_113 && ((uintptr_t)render!=image+0x2d5bc0||(uintptr_t)viewport_draw_list!=image+0x2d1cc0||
+    if(!modern_profile && ((uintptr_t)render!=image+0x2d5bc0||(uintptr_t)viewport_draw_list!=image+0x2d1cc0||
        (uintptr_t)draw_polyline!=image+0x2edcd0||(uintptr_t)draw_line!=image+0x2efee0||
        (uintptr_t)draw_text!=image+0x2f49d0||(uintptr_t)game_menu_open!=image+0xfb320||(uintptr_t)project_point!=image+0x184d70))
-        return false;
+        return NULL;
+    return render;
+}
+
+static bool install_marker_render(const DK2ML_API *loader,void *render){
     return loader->CreateSafeHook(render,marker_render_pre,NULL,NULL)==DK2ML_OK &&
            loader->EnableHook(render)==DK2ML_OK;
 }
