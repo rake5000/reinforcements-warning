@@ -1,5 +1,5 @@
 /* Native layouts audited against Trigger_Server::Trigger and Waypoints::SerializeRead. */
-enum { SERVER_ENTITY_LIMIT=8000, MAX_ENTITY_TARGETS=4096, SPAWN_SLOTS=6 };
+enum { SERVER_ENTITY_LIMIT=12000, MAX_ENTITY_TARGETS=4096, SPAWN_SLOTS=6 };
 
 static uintptr_t discovery_type(uintptr_t object){
     uintptr_t vtable=0, type=0;
@@ -12,7 +12,7 @@ static uintptr_t discovery_type(uintptr_t object){
 static bool discovery_human_template(uintptr_t object){
     uintptr_t vtable=0, type=0;
     return read_memory(object,&vtable,sizeof vtable) &&
-           read_memory(vtable,&type,sizeof type) && type==image+0x1ee8a0;
+           read_memory(vtable,&type,sizeof type) && type==human_template_type;
 }
 
 static bool discovery_targets(uintptr_t entity, uintptr_t *ids, int32_t *count){
@@ -21,17 +21,18 @@ static bool discovery_targets(uintptr_t entity, uintptr_t *ids, int32_t *count){
            *count>=0 && *count<=MAX_ENTITY_TARGETS && (*count==0 || *ids);
 }
 
-static bool discovery_hostile_spawn(uintptr_t trigger){
+static unsigned discovery_hostile_count(uintptr_t trigger){
     uintptr_t templates[SPAWN_SLOTS];
     int32_t quantities[SPAWN_SLOTS];
     if(!read_memory(trigger+0x120,templates,sizeof templates) ||
        !read_memory(trigger+0x150,quantities,sizeof quantities))return false;
+    uint64_t count=0;
     for(unsigned i=0;i<SPAWN_SLOTS && templates[i];++i){
         uint32_t type=0;
         if(quantities[i]>0 && discovery_human_template(templates[i]) &&
-           read_memory(templates[i]+0x100,&type,sizeof type) && type==1)return true;
+           read_memory(templates[i]+0x100,&type,sizeof type) && type==1)count+=(unsigned)quantities[i];
     }
-    return false;
+    return count>UINT32_MAX?UINT32_MAX:(unsigned)count;
 }
 
 static bool discovery_entry(uintptr_t route,Entry *entry){
@@ -85,23 +86,24 @@ static bool discover_reinforcements(uintptr_t server,unsigned *unresolved){
     uintptr_t map=0, entities[SERVER_ENTITY_LIMIT];
     bool referenced[SERVER_ENTITY_LIMIT]={0};
     if(!read_memory(server+0x28,&map,sizeof map)||!map||
-       !read_memory(server+0x2e8,entities,sizeof entities))return false;
+       !entity_capacity||entity_capacity>SERVER_ENTITY_LIMIT||
+       !read_memory(server+0x2e8,entities,entity_capacity*sizeof entities[0]))return false;
     // Reverse links matter even when the referencing entity is not a spawn trigger.
-    for(unsigned id=1;id<SERVER_ENTITY_LIMIT;++id){
+    for(unsigned id=1;id<entity_capacity;++id){
         uintptr_t list;
         int32_t count;
         if(!entities[id]||!discovery_targets(entities[id],&list,&count))continue;
         for(int32_t j=0;j<count;++j){
             uint32_t target;
             if(!read_memory(list+4*(uintptr_t)j,&target,sizeof target))break;
-            if(target<SERVER_ENTITY_LIMIT)referenced[target]=true;
+            if(target<entity_capacity)referenced[target]=true;
         }
     }
     entry_count=0;
     unsigned source_count=0;
-    for(unsigned id=1;id<SERVER_ENTITY_LIMIT;++id){
+    for(unsigned id=1;id<entity_capacity;++id){
         uintptr_t trigger=entities[id];
-        if(discovery_type(trigger)!=image+0x2b91c0||!discovery_hostile_spawn(trigger))continue;
+        if(discovery_type(trigger)!=trigger_type||!discovery_hostile_count(trigger))continue;
         uintptr_t list;
         int32_t count;
         float origin[3];
@@ -111,7 +113,7 @@ static bool discover_reinforcements(uintptr_t server,unsigned *unresolved){
             for(int32_t j=0;j<count;++j){
                 uint32_t target;
                 if(!read_memory(list+4*(uintptr_t)j,&target,sizeof target))break;
-                if(target>=SERVER_ENTITY_LIMIT||discovery_type(entities[target])!=image+0x2bb9f0)continue;
+                if(target>=entity_capacity||discovery_type(entities[target])!=waypoints_type)continue;
                 Entry entry={0};
                 Source source={id,origin[0],origin[2],referenced[id]};
                 if(discovery_entry(entities[target],&entry)&&discovery_add(entry,source,&source_count))found=true;

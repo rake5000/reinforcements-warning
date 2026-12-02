@@ -24,8 +24,9 @@ static void *mock_resolve(const char *name){
     if(!strcmp(name,"GameGUI::IsAnyMenuOpened"))return (void*)(uintptr_t)0x10fb320;
     return NULL;
 }
+static uint32_t mock_version(void){return 112;}
 static int mock_field(const char *type,const char *name){(void)type;(void)name;return 0x7e208;}
-static DK2ML_Status mock_add(const DK2ML_Option *option){options_added++;if(option->type==DK2ML_OPTION_BOOL)enabled_option=*option;return DK2ML_OK;}
+static DK2ML_Status mock_add(const DK2ML_Option *option){options_added++;if(option->value==&overlay_enabled)enabled_option=*option;return DK2ML_OK;}
 static DK2ML_Status mock_publish(const char *name,uint32_t version,const void *interface){
     assert(!strcmp(name,"Rake5000.Settings.ReinforcementOverlay")&&version==1&&interface==&overlay_settings);published++;return DK2ML_OK;
 }
@@ -59,30 +60,53 @@ static DK2ML_Status mock_enable(void *target){
 static bool simulate_menu_open;
 static bool mock_menu_open(void *gui){assert(gui==(void*)1);return simulate_menu_open;}
 static void test_menu(void){
-    uintptr_t saved_image=image;
+    uintptr_t saved_image=image,saved_gui_slot=gui_slot;
     unsigned char *fixture=calloc(1,0xfe71a8+sizeof(uintptr_t));assert(fixture);
-    image=(uintptr_t)fixture;game_menu_open=mock_menu_open;
+    image=(uintptr_t)fixture;gui_slot=image+0xfe71a8;game_menu_open=mock_menu_open;
     assert(marker_menu_blocks_render());
     uintptr_t gui=1;memcpy(fixture+0xfe71a8,&gui,sizeof gui);
     assert(!marker_menu_blocks_render());
     simulate_menu_open=true;assert(marker_menu_blocks_render());
-    free(fixture);image=saved_image;
+    free(fixture);image=saved_image;gui_slot=saved_gui_slot;
 }
+static void test_113_projection(void){
+    const float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    const MarkerProjection projection={10,20,200,100};
+    const MarkerViewport viewport={{4,6},{240,160}};
+    unsigned char *client=calloc(1,0x107294+180+sizeof identity);
+    assert(client);
+    memcpy(client+0x107294+48,identity,sizeof identity);
+    memcpy(client+0x107294+180,identity,sizeof identity);
+    const float world[3]={0.5f,0.5f,0};
+    MarkerVec2 screen;
+    game_113=true;
+    assert(marker_screen((uintptr_t)client,&viewport,&projection,world,&screen));
+    assert(screen.x==164&&screen.y==71);
+    const float zero=0;
+    memcpy(client+0x107294+180+15*4,&zero,sizeof zero);
+    assert(!marker_screen((uintptr_t)client,&viewport,&projection,world,&screen));
+    game_113=false;
+    free(client);
+}
+
 static void test_render(void){
     project_point=mock_project;draw_polyline=mock_polyline;draw_line=mock_line;draw_text=mock_text;
     const MarkerViewport view={{0,0},{100,100}};
     const MarkerProjection projection={0,0,100,100};
     Entry entry={{50,0,50},0,0,0};
-    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,9);
+    MarkerWave timed={0};consider_wave(&timed,(LiveWave){.remaining_ms=9000});
+    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,&timed);
     assert(polylines==2&&lines==2&&labels==2);
     entry.radius=2;
-    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,-1);
+    show_countdown=false;
+    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,&timed);
     assert(polylines==4&&lines==4&&labels==2&&projections==2);
     entry.position[0]=200;
-    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,9);
+    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,&timed);
     entry.position[2]=NAN;
-    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,9);
+    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,&timed);
     assert(polylines==4&&labels==2);
+    show_countdown=true;
 }
 static void put_ptr(unsigned char *object,unsigned offset,const void *value){memcpy(object+offset,&value,sizeof value);}
 static void test_discovery(void){
@@ -110,6 +134,37 @@ static void test_discovery(void){
     assert(entry_count==2&&entries[0].count==2&&entries[0].radius==0&&entries[0].position[1]==0);
     assert(sources[0].id==1&&!sources[0].referenced&&sources[1].id==2&&sources[1].referenced);
     assert(entries[1].first==2&&entries[1].count==1&&entries[1].radius==2);
+    assert(discovery_hostile_count((uintptr_t)trigger[0])==3);
+    trigger[1][0x150]=5;
+    LiveWave slow={.trigger=(uintptr_t)trigger[0],.remaining_ms=4900,.repeat_ms=16000,.flags=1,.enabled=true};
+    LiveWave fast={.trigger=(uintptr_t)trigger[1],.remaining_ms=4100,.repeat_ms=6000,.flags=4,.enabled=true};
+    MarkerWave marker={0};char first[64],second[64];
+    consider_wave(&marker,slow);consider_wave(&marker,fast);
+    format_marker_labels(&marker,first,second);
+    assert(!strcmp(first,"5s \xc2\xb7 5 enemies")&&!*second);
+    show_repeat=true;show_countdown=false;
+    format_marker_labels(&marker,first,second);
+    assert(!strcmp(first,"5 enemies")&&!strcmp(second,"Repeats every 6s"));
+    show_wave_size=false;
+    format_marker_labels(&marker,first,second);
+    assert(!*first&&!strcmp(second,"Repeats every 6s"));
+    show_countdown=show_wave_size=true;show_repeat=false;
+    slow.remaining_ms=fast.remaining_ms=-1;marker=(MarkerWave){0};
+    consider_wave(&marker,slow);consider_wave(&marker,fast);
+    format_marker_labels(&marker,first,second);
+    assert(!strcmp(first,"Multiple triggers"));
+    slow.enabled=false;slow.referenced=true;slow.flags=8;marker=(MarkerWave){0};
+    consider_wave(&marker,slow);format_marker_labels(&marker,first,second);
+    assert(!strcmp(first,"On signal \xc2\xb7 3 enemies"));
+    const uint32_t high=10000;
+    put_ptr(server,0x2e8+8*high,route[2]);
+    links[2]=high;
+    unsigned saved_capacity=entity_capacity;
+    unresolved=0;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&unresolved==1&&entry_count==1);
+    entity_capacity=12000;unresolved=0;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&entry_count==2);
+    entity_capacity=saved_capacity;
     links[2]=SERVER_ENTITY_LIMIT;
     assert(discover_reinforcements((uintptr_t)server,&unresolved)&&unresolved==1&&entry_count==1);
     human[0x100]=0;unresolved=0;
@@ -119,34 +174,41 @@ static void put_int(unsigned char *object,unsigned offset,int value){memcpy(obje
 int main(void){
     wchar_t temp[MAX_PATH],unique[MAX_PATH];assert(GetTempPathW(MAX_PATH,temp));assert(GetTempFileNameW(temp,L"r5o",0,unique));assert(DeleteFileW(unique));assert(CreateDirectoryW(unique,NULL));
     swprintf(test_directory,MAX_PATH,L"%ls\\",unique);
-    DK2ML_API loader={0};loader.apiVersion=3;loader.ResolveSymbol=mock_resolve;loader.GetFieldOffset=mock_field;loader.GetConfigDir=mock_config;
+    DK2ML_API loader={0};loader.apiVersion=3;loader.GetGameVersion=mock_version;loader.ResolveSymbol=mock_resolve;loader.GetFieldOffset=mock_field;loader.GetConfigDir=mock_config;
     loader.Log=mock_log;loader.AddOption=mock_add;loader.PublishInterface=mock_publish;loader.Subscribe=mock_subscribe;loader.CreateSafeHook=mock_hook;loader.EnableHook=mock_enable;
-    assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==2&&overlay_enabled);
+    assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==5&&overlay_enabled&&show_countdown&&show_wave_size&&!show_repeat);
     *(bool*)enabled_option.value=false;enabled_option.onChange(&enabled_option,NULL);
     assert(!overlay_enabled&&GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==0);
     *(bool*)enabled_option.value=true;enabled_option.onChange(&enabled_option,NULL);
     assert(GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==1);
     Source source={1,7,9,0};
-    strcpy(current_path,"same-map.xml");
+    current_map=1;
     scan_started=true;entry_count=1;overlay_map_loaded(NULL,NULL);
-    assert(!scan_started&&!entry_count&&!current_path[0]);
+    assert(!scan_started&&!entry_count&&!current_map);
     // Real live_source logic on a small in-process fixture; no game functions run.
     unsigned char server[0x400]={0},object[0x220]={0};uintptr_t vtable[2]={0,image+0x2b91c0};uintptr_t object_pointer=(uintptr_t)object;
     memcpy(server+0x2e8+8,&object_pointer,8);uintptr_t vt=(uintptr_t)vtable;memcpy(object,&vt,8);
     put_int(object,0x10,1);float position[]={7,0,9};memcpy(object+0x6c,position,sizeof position);
     put_int(object,0x174,-1);put_int(object,0x178,1);put_int(object,0x1b8,8500);put_int(object,0x204,1);
-    object[0x18c]=1;int32_t seconds=-1;assert(live_source((uintptr_t)server,&source,7000,&seconds)&&seconds==2);
-    object[0x18c]=0;object[0x200]=1;seconds=-1;assert(!live_source((uintptr_t)server,&source,9000,&seconds));
-    source.referenced=1;assert(live_source((uintptr_t)server,&source,9000,&seconds));source.referenced=0;
+    object[0x18c]=1;LiveWave wave;assert(read_live_wave((uintptr_t)server,&source,7000,&wave)&&wave.remaining_ms==1500);
+    object[0x18c]=0;object[0x200]=1;assert(!read_live_wave((uintptr_t)server,&source,9000,&wave));
+    source.referenced=1;assert(read_live_wave((uintptr_t)server,&source,9000,&wave));source.referenced=0;
     object[0x18c]=1;put_int(object,0x174,3000);put_int(object,0x1bc,11500);
-    seconds=-1;assert(live_source((uintptr_t)server,&source,9000,&seconds)&&seconds==3);
-    put_int(object,0x1bc,-1);seconds=-1;
-    assert(live_source((uintptr_t)server,&source,9000,&seconds)&&seconds==-1);
-    vtable[1]=0;assert(live_source((uintptr_t)server,&source,9000,&seconds));
+    assert(read_live_wave((uintptr_t)server,&source,9000,&wave)&&wave.remaining_ms==2500);
+    put_int(object,0x1bc,-1);
+    assert(read_live_wave((uintptr_t)server,&source,9000,&wave)&&wave.remaining_ms==-1);
+    vtable[1]=0;assert(read_live_wave((uintptr_t)server,&source,9000,&wave));
+    show_countdown=show_wave_size=false;show_repeat=true;overlay_changed(NULL,NULL);
+    assert(GetPrivateProfileIntW(L"Overlay",L"ShowCountdown",9,overlay_config)==0);
+    assert(GetPrivateProfileIntW(L"Overlay",L"ShowWaveSize",9,overlay_config)==0);
+    assert(GetPrivateProfileIntW(L"Overlay",L"ShowRepeat",9,overlay_config)==1);
+    reset_module_settings();
+    assert(show_countdown&&show_wave_size&&!show_repeat);
     test_discovery();
     test_render();
+    test_113_projection();
     test_menu();
     gameplay_overlay_shutdown();assert(DeleteFileW(overlay_config));assert(RemoveDirectoryW(unique));
-    puts("PASS: in-game render submission, Escape-menu visibility, one projection per icon, countdown text and clipping, native discovery, grouped markers, rings, reverse links, registration/settings, same-map reset, first-wave and repeat countdown/completion and conservative unknown-source handling.");
+    puts("PASS: in-game render submission, Escape-menu visibility, one projection per icon, countdown text, shared-wave details, option persistence and clipping, native discovery, grouped markers, rings, reverse links, registration/settings, same-map reset, first-wave and repeat countdown/completion and conservative unknown-source handling.");
     return 0;
 }

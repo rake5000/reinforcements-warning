@@ -12,6 +12,11 @@
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 static const DK2ML_API *native_api;
 static bool overlay_enabled=true;
+static bool game_113;
+static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
+static uintptr_t trigger_type,waypoints_type,human_template_type;
+static unsigned entity_capacity=8000;
+static bool show_countdown=true,show_wave_size=true,show_repeat=false;
 static wchar_t overlay_config[MAX_PATH];
 #endif
 typedef struct { float position[3], radius; uint32_t first, count; } Entry;
@@ -46,8 +51,10 @@ static uintptr_t image;
 static Entry entries[MAX_MARKERS];
 static Source sources[MAX_SOURCES];
 static unsigned entry_count;
+#ifdef R5K_GAMEPLAY_NATIVE
+static uintptr_t current_map;
+#else
 static char current_path[PATH_CAP];
-#ifndef R5K_GAMEPLAY_NATIVE
 static char scan_path[PATH_CAP];
 static wchar_t scan_output[MAX_PATH];
 static HANDLE scan_process;
@@ -87,13 +94,21 @@ static bool supported_build(void) {
 
 #endif
 
+#ifdef R5K_GAMEPLAY_NATIVE
+static bool active_native_map(uintptr_t *client,uintptr_t *map){
+    uint32_t phase;
+    return read_memory(client_slot,client,sizeof *client)&&*client&&
+        read_memory(*client+0x7e208,&phase,sizeof phase)&&phase==8&&
+        read_memory(*client+0x28,map,sizeof *map)&&*map;
+}
+#else
 static bool active_map(uintptr_t *client, char actual[PATH_CAP]) {
     uintptr_t map, path;
     uint32_t phase;
-    if (!(read_memory(image + 0xff0ea8, client, sizeof(*client)) && *client &&
-        read_memory(*client + 0x7e208, &phase, sizeof(phase)) && phase == 8 &&
-        read_memory(*client + 0x28, &map, sizeof(map)) && map &&
-        read_memory(map, &path, sizeof(path)))) return false;
+    if (!(read_memory(image+0xff0ea8,client,sizeof *client)&&*client&&
+        read_memory(*client+0x7e208,&phase,sizeof phase)&&phase==8&&
+        read_memory(*client+0x28,&map,sizeof map)&&map&&
+        read_memory(map,&path,sizeof path)))return false;
     if (read_memory(path, actual, PATH_CAP)) return actual[0] && memchr(actual, 0, PATH_CAP);
     for (size_t i = 0; i < PATH_CAP; ++i) {
         if (!read_memory(path + i, &actual[i], 1)) return false;
@@ -102,7 +117,6 @@ static bool active_map(uintptr_t *client, char actual[PATH_CAP]) {
     return false;
 }
 
-#ifndef R5K_GAMEPLAY_NATIVE
 static bool start_scan(const char *path) {
     wchar_t map[PATH_CAP], directory[MAX_PATH], command[4096];
     if (strchr(path, '"') || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, map, PATH_CAP))
@@ -180,18 +194,32 @@ static void poll_scan(void) {
 
 #endif
 
+typedef struct {
+    uintptr_t trigger;
+    int32_t remaining_ms, repeat_ms;
+    uint32_t flags;
+    bool enabled, referenced;
+} LiveWave;
+
 // The local server stores entities by ID. Match the type and original X/Z
 // before interpreting state, since IDs can be reused or remapped.
-static bool live_source(uintptr_t server, const Source *source, int32_t now,
-                        int32_t *seconds) {
+static bool read_live_wave(uintptr_t server,const Source *source,int32_t now,LiveWave *wave){
+    *wave=(LiveWave){.remaining_ms=-1,.repeat_ms=-1};
     uintptr_t object, vtable, get_type;
     uint32_t id;
     float position[3];
     unsigned char data[0xf0];
-    if (!server || source->id >= 8000 ||
+#ifdef R5K_GAMEPLAY_NATIVE
+    unsigned capacity=entity_capacity;
+    uintptr_t expected_type=trigger_type;
+#else
+    unsigned capacity=8000;
+    uintptr_t expected_type=image+0x2b91c0;
+#endif
+    if (!server || source->id >= capacity ||
         !read_memory(server + 0x2e8 + 8 * source->id, &object, sizeof(object)) || !object ||
         !read_memory(object, &vtable, sizeof(vtable)) ||
-        !read_memory(vtable + 8, &get_type, sizeof(get_type)) || get_type != image + 0x2b91c0 ||
+        !read_memory(vtable + 8, &get_type, sizeof(get_type)) || get_type != expected_type ||
         !read_memory(object + 0x10, &id, sizeof(id)) || id != source->id ||
         !read_memory(object + 0x6c, position, sizeof(position)) ||
         !(fabsf(position[0] - source->x) < 0.05f && fabsf(position[2] - source->z) < 0.05f) ||
@@ -208,6 +236,7 @@ static bool live_source(uintptr_t server, const Source *source, int32_t now,
     if (!source->referenced && !(flags & 0x10) && fired > 0 &&
         ((repeat == -1 && finished) || (!enabled && limit >= 0 && fired >= limit)))
         return false;
+    *wave=(LiveWave){object,-1,repeat,flags,enabled,source->referenced!=0};
 #ifdef R5K_GAMEPLAY_NATIVE
     // Update clears the finished latch when the repeat deadline passes.
     int32_t repeat_due;
@@ -218,40 +247,53 @@ static bool live_source(uintptr_t server, const Source *source, int32_t now,
     if (enabled && !finished && scheduled >= now && now >= 0) {
 #endif
         int64_t remaining = (int64_t)scheduled - now;
-        if (remaining <= 86400000) {
-            int32_t rounded = (int32_t)((remaining + 999) / 1000);
-            if (*seconds < 0 || rounded < *seconds) *seconds = rounded;
-        }
+        if (remaining <= 86400000)wave->remaining_ms=(int32_t)remaining;
     }
     return true;
 }
+
+#ifndef R5K_GAMEPLAY_NATIVE
+static bool live_source(uintptr_t server,const Source *source,int32_t now,int32_t *seconds){
+    LiveWave wave;
+    bool pending=read_live_wave(server,source,now,&wave);
+    if(wave.remaining_ms>=0){
+        int32_t rounded=(wave.remaining_ms+999)/1000;
+        if(*seconds<0||rounded<*seconds)*seconds=rounded;
+    }
+    return pending;
+}
+#endif
 
 #ifdef R5K_GAMEPLAY_NATIVE
 #include "native_discovery.h"
 #endif
 
-static void scan_map(const char *path) {
-    if (strcmp(current_path, path)) {
-        strcpy(current_path, path);
-        entry_count = 0;
-        scan_started = false;
-    }
 #ifdef R5K_GAMEPLAY_NATIVE
-    uintptr_t server=0;
-    if (*path && !scan_started && read_memory(image+0xff2838,&server,sizeof server) && server) {
+static void scan_native_map(uintptr_t map,uintptr_t server){
+    if(current_map!=map){
+        current_map=map;entry_count=0;scan_started=false;
+    }
+    if(map&&server&&!scan_started){
+        uintptr_t server_map=0;
+        if(!read_memory(server+0x28,&server_map,sizeof server_map)||!server_map)return;
         unsigned unresolved=0;
         if(!discover_reinforcements(server,&unresolved))return;
         scan_started=true;
         native_api->Log("Native reinforcement discovery: %u entries, %u unresolved triggers.",entry_count,unresolved);
     }
+}
 #else
+static void scan_map(const char *path) {
+    if (strcmp(current_path,path)) {
+        strcpy(current_path,path);entry_count=0;scan_started=false;
+    }
     poll_scan();
     if (*path && !scan_started && !scan_process) {
-        scan_started = true;
-        if (!start_scan(path) && logger) logger(module, 1, "Could not start active mission scanner.");
+        scan_started=true;
+        if (!start_scan(path) && logger) logger(module,1,"Could not start active mission scanner.");
     }
-#endif
 }
+#endif
 
 #ifndef R5K_GAMEPLAY_NATIVE
 static LRESULT CALLBACK marker_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
@@ -471,51 +513,134 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 static void native_log(HMODULE owner,int level,const char *message){
     (void)owner;(void)level;native_api->Log("%s",message);
 }
+static const struct {
+    const wchar_t *key;
+    const char *label;
+    bool *value;
+    bool default_value;
+} overlay_options[]={
+    {L"Enabled","Show reinforcement entry markers",&overlay_enabled,true},
+    {L"ShowCountdown","Show countdown",&show_countdown,true},
+    {L"ShowWaveSize","Show wave size",&show_wave_size,true},
+    {L"ShowRepeat","Show repeat behavior",&show_repeat,false}
+};
+
 static void overlay_changed(const DK2ML_Option *option,void *user){
     (void)option;(void)user;
-    WritePrivateProfileStringW(L"Overlay",L"Enabled",overlay_enabled?L"1":L"0",overlay_config);
+    for(unsigned i=0;i<sizeof overlay_options/sizeof overlay_options[0];++i)
+        WritePrivateProfileStringW(L"Overlay",overlay_options[i].key,
+            *overlay_options[i].value?L"1":L"0",overlay_config);
 }
 static void draw_overlay_settings(void){
     void (*text)(const char*,...)=(void*)native_api->ResolveSymbol("ImGui::Text");
     bool (*checkbox)(const char*,bool*)=(void*)native_api->ResolveSymbol("ImGui::Checkbox");
     if(!text||!checkbox)return;
     r5k_settings_heading(native_api,text,"Reinforcements Warning",true);
-    if(checkbox("Show reinforcement entry markers",&overlay_enabled))overlay_changed(NULL,NULL);
-    text("Potential reinforcement entries and available countdowns.");
+    for(unsigned i=0;i<sizeof overlay_options/sizeof overlay_options[0];++i)
+        if(checkbox(overlay_options[i].label,overlay_options[i].value))overlay_changed(NULL,NULL);
 }
 static void reset_module_settings(void){
- overlay_enabled=true;
- overlay_changed(NULL,NULL);
+    for(unsigned i=0;i<sizeof overlay_options/sizeof overlay_options[0];++i)
+        *overlay_options[i].value=overlay_options[i].default_value;
+    overlay_changed(NULL,NULL);
 }
 static const R5K_ResettableSettingsModule overlay_settings={
  {sizeof(R5K_ResettableSettingsModule),"Reinforcements Warning",draw_overlay_settings},reset_module_settings
 };
 static void overlay_map_loaded(const DK2ML_Event *event,void *user){
     (void)event;(void)user;
-    current_path[0]=0;entry_count=0;scan_started=false;
+    current_map=0;entry_count=0;scan_started=false;
 }
+// PDB fields shared by 112 and 113 that the 113 path reads directly.
+static bool audit_113_layout(const DK2ML_API *loader){
+    static const struct {const char *type,*field;int offset;} fields[]={
+        {"GameCommon","m_gameTime",8},{"GameCommon","m_pMap",40},
+        {"GameCommon","m_entityPool",744},{"GameClient","m_state",516616},
+        {"GameClient","m_camera",1077908},{"GameClient","m_viewport",1078660},
+        {"Camera","m_matView",48},{"Camera","m_matProjection",180},
+        {"Entity_Common","m_id",16},
+        {"Entity_Common","m_targets",80},{"Entity_Common","m_origin",108},
+        {"List<unsigned int>","m_list",8},{"List<unsigned int>","m_elements",16},
+        {"Trigger_Template::sData","conditions",0},{"Trigger_Template::sData","spawnTemplates",8},
+        {"Trigger_Template::sData","spawnCount",56},{"Trigger_Template::sData","repeatDelay",92},
+        {"Trigger_Template::sData","repeatCount",96},{"Trigger_Template::sData","enabled",116},
+        {"Trigger_Server","m_triggerMoment",440},{"Trigger_Server","m_resetMoment",444},
+        {"Trigger_Server","m_isTriggered",512},{"Trigger_Server","m_triggerCounter",516},
+        {"Human_Template","type",256},{"Waypoints_Server","m_waypoints",312},
+        {"Waypoints","m_vPoints",40},{"Waypoints","m_vParams",64},
+        {"Waypoints::sPointParams","radius",8},
+        {"ImGuiContext","FrameCount",15784},{"ImGuiContext","FrameCountRendered",15792},
+        {"ImGuiContext","Viewports",16424},{"ImGuiViewport","Pos",4},{"ImGuiViewport","Size",12},
+        {"ImDrawList","_Data",56},{"ImDrawListSharedData","Font",8}
+    };
+    if(!loader->GetTypeSize||loader->GetTypeSize("GameCommon")!=516616||
+       loader->GetTypeSize("GameServer")!=639176||loader->GetTypeSize("Entity_Server")!=280||
+       loader->GetTypeSize("Trigger_Server")!=520||loader->GetTypeSize("Waypoints_Server")!=400||
+       loader->GetTypeSize("ImGuiContext")!=25048)return false;
+    for(unsigned i=0;i<sizeof fields/sizeof fields[0];++i){
+        int found=loader->GetFieldOffset(fields[i].type,fields[i].field);
+        if(found!=fields[i].offset){
+            loader->Log("Reinforcements layout mismatch: %s::%s = %d, expected %d",
+                        fields[i].type,fields[i].field,found,fields[i].offset);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool bind_game(const DK2ML_API *loader){
+    unsigned version=loader->GetGameVersion?loader->GetGameVersion():0;
+    if(version!=112&&version!=113)return false;
+    game_113=version==113;
+    uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
+    if(!camera)return false;
+    image=camera-(game_113?0x1920e0:0x187f70);
+    trigger_type=(uintptr_t)loader->ResolveSymbol("Trigger_Server::GetType");
+    waypoints_type=(uintptr_t)loader->ResolveSymbol("Waypoints_Server::GetType");
+    human_template_type=(uintptr_t)loader->ResolveSymbol("Human_Template::GetType");
+    if(!trigger_type||!waypoints_type||!human_template_type)return false;
+    if(game_113){
+        if(!audit_113_layout(loader))return false;
+        client_slot=(uintptr_t)loader->ResolveSymbol("g_pGameClient");
+        server_slot=(uintptr_t)loader->ResolveSymbol("g_pGameServer");
+        gui_slot=(uintptr_t)loader->ResolveSymbol("g_pGameGUI");
+        imgui_slot=(uintptr_t)loader->ResolveSymbol("GImGui");
+        entity_capacity=12000;
+        return client_slot==image+0x105d3f0&&server_slot==image+0x105f398&&
+               gui_slot==image+0x10315c8&&imgui_slot==image+0x105f3e0;
+    }
+    client_slot=image+0xff0ea8;server_slot=image+0xff2838;
+    gui_slot=image+0xfe71a8;imgui_slot=image+0xff2d48;
+    entity_capacity=8000;
+    return loader->GetFieldOffset("GameClient","m_state")==0x7e208&&
+        trigger_type==image+0x2b91c0&&waypoints_type==image+0x2bb9f0&&
+        human_template_type==image+0x1ee8a0;
+}
+
 int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     (void)info;native_api=loader;
     if(!loader||loader->apiVersion<3||GetModuleHandleW(L"DK2ReinforcementOverlay.addon64"))return 1;
-    uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
-    if(!camera||(uintptr_t)loader->ResolveSymbol("GameClient::ConvertMapToScreenCoords")!=camera-0x187f70+0x184d70||
-       loader->GetFieldOffset("GameClient","m_state")!=0x7e208)return 1;
-    image=camera-0x187f70;
-    if((uintptr_t)loader->ResolveSymbol("Trigger_Server::GetType")!=image+0x2b91c0||
-       (uintptr_t)loader->ResolveSymbol("Waypoints_Server::GetType")!=image+0x2bb9f0||
-       (uintptr_t)loader->ResolveSymbol("Human_Template::GetType")!=image+0x1ee8a0)return 1;
+    if(!bind_game(loader)){
+        loader->Log("Reinforcements Warning: unsupported game or layout.");
+        return 1;
+    }
     const wchar_t *dir=loader->GetConfigDir();if(!dir||wcslen(dir)+13>=MAX_PATH)return 1;
     swprintf(overlay_config,MAX_PATH,L"%lssettings.ini",dir);
-    overlay_enabled=GetPrivateProfileIntW(L"Overlay",L"Enabled",1,overlay_config)!=0;
+    for(unsigned i=0;i<sizeof overlay_options/sizeof overlay_options[0];++i)
+        *overlay_options[i].value=GetPrivateProfileIntW(L"Overlay",overlay_options[i].key,
+            overlay_options[i].default_value,overlay_config)!=0;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         (LPCWSTR)(uintptr_t)&gameplay_overlay_init,&module);
     logger=native_log;
     DK2ML_Option option={0};option.structSize=sizeof option;option.type=DK2ML_OPTION_HEADER;option.label="Reinforcements Warning";
     if(loader->AddOption(&option)!=DK2ML_OK)return 1;
-    option.type=DK2ML_OPTION_BOOL;option.label="Show reinforcement entry markers";option.value=&overlay_enabled;
-    option.tooltip="Show potential reinforcement entries and available live countdowns. Applies immediately.";option.onChange=overlay_changed;
-    if(loader->AddOption(&option)!=DK2ML_OK||
-       loader->PublishInterface("Rake5000.Settings.ReinforcementOverlay",R5K_SETTINGS_API_VERSION,&overlay_settings)!=DK2ML_OK||
+    option.type=DK2ML_OPTION_BOOL;option.onChange=overlay_changed;
+    for(unsigned i=0;i<sizeof overlay_options/sizeof overlay_options[0];++i){
+        option.label=overlay_options[i].label;
+        option.value=overlay_options[i].value;
+        if(loader->AddOption(&option)!=DK2ML_OK)return 1;
+    }
+    if(loader->PublishInterface("Rake5000.Settings.ReinforcementOverlay",R5K_SETTINGS_API_VERSION,&overlay_settings)!=DK2ML_OK||
        loader->Subscribe(DK2ML_EVENT_MAP_LOADED,overlay_map_loaded,NULL)!=DK2ML_OK||
        !install_marker_render(loader))return 1;
     loader->Log("Native Reinforcement Overlay ready; renders reinforcement entries in the game UI.");return 0;

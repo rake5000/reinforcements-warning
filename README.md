@@ -1,7 +1,13 @@
 # Rake5000 Reinforcements Warning
 
-A native Door Kickers 2 Modloader plugin that displays hostile reinforcement entry markers and available live countdowns. The plugin reads the loaded mission directly and requires no Python installation. It targets Door Kickers 2 game build 112 and Modloader API 3. When used with Gameplay Tweaks, use a version without the old embedded overlay.
+A native Door Kickers 2 Modloader plugin that displays hostile reinforcement entry markers and available live countdowns. The plugin reads the loaded mission directly and requires no Python installation. The development package targets Door Kickers 2 1.13 and Modloader API 3. The DLL retains a 1.12 compatibility path. When used with Gameplay Tweaks, use a version without the old embedded overlay.
 
 On Windows, run `./build.ps1` from PowerShell with Zig on PATH, or pass `-Zig` with the executable path. The script runs the native tests and produces `build/Rake5000ReinforcementOverlay.dll`. Pass `-GameFolder` and the path to the Modloader SDK's `symtest.exe` via `-Symtest` for offline loader validation. The bundled Modloader SDK header carries its MIT notice in enemy_autopause/sdk/LICENSE.
 
 The local development workspace stages the DLL and `mod.xml` through `maintenance/deploy.ps1 -Module ReinforcementOverlay`. The plugin filename and settings identity match existing installs.
+
+## Marker details
+
+An unscheduled wave shows its trigger status, such as On combat, On entry, On rescue, or On signal. Mixed unscheduled sources share a Multiple triggers label. Once a wave is scheduled, the marker uses the earliest exact deadline and shows details from that same source.
+
+Countdown and wave size are enabled by default. Repeat behavior is off by default and uses a separate second line. All three options are available on the Modloader page and in the shared QOL mission settings window. The wave size is the number of hostile units configured for a wave. Repeat text describes its configured interval or a single wave per activation.
