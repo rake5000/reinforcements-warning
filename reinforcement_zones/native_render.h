@@ -262,8 +262,7 @@ static void *resolve_marker_render(const DK2ML_API *loader){
            (uintptr_t)game_menu_open!=image+profile->menu||
            measure<=image||measure-image>=profile->image_size||
            glyph<=image||glyph-image>=profile->image_size||measure==glyph||
-           (profile->measure&&measure!=image+profile->measure)||
-           (profile->glyph&&glyph!=image+profile->glyph)){
+           measure!=image+profile->measure||glyph!=image+profile->glyph){
             loader->Log("Reinforcements Warning: %u rendering bindings differ.",profile->version);
             return NULL;
         }

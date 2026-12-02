@@ -9,7 +9,7 @@ static wchar_t test_directory[MAX_PATH];
 static unsigned subscriptions,published,options_added,hooks_created,hooks_enabled;
 static unsigned mock_game_version=112;
 static uintptr_t mock_image;
-static bool missing_render_symbol,bad_field;
+static bool missing_render_symbol,bad_render_symbol,bad_field;
 static DK2ML_Option enabled_option;
 static void mock_log(const char *fmt,...){(void)fmt;}
 static const wchar_t *mock_config(void){return test_directory;}
@@ -26,12 +26,11 @@ static void *mock_resolve(const char *name){
             {"ImGui::Render",0x2ff800,0x2fffb0},{"GetViewportDrawList",0x2fc350,0x2fcb00},
             {"ImDrawList::AddPolyline",0x316480,0x316c30},{"ImDrawList::AddLine",0x318080,0x318830},
             {"GameGUI::IsAnyMenuOpened",0x109080,0x1095b0},
-            /* 114 font identities in this fixture are synthetic until the private audit. */
-            {"ImFont::CalcTextSizeA",0x31f1a0,0x320000},{"ImFont::RenderChar",0x31f550,0x320100}
+            {"ImFont::CalcTextSizeA",0x31f1a0,0x31f950},{"ImFont::RenderChar",0x31f550,0x31fd00}
         };
         if(missing_render_symbol&&!strcmp(name,"ImFont::RenderChar"))return NULL;
         for(unsigned i=0;i<sizeof symbols/sizeof symbols[0];++i)
-            if(!strcmp(name,symbols[i].name))return (void*)(mock_image+(newer?symbols[i].r114:symbols[i].r113));
+            if(!strcmp(name,symbols[i].name))return (void*)(mock_image+(newer?symbols[i].r114:symbols[i].r113)+(bad_render_symbol&&!strcmp(name,"ImFont::RenderChar")?1:0));
         return NULL;
     }
     if(!strcmp(name,"GameClient::UpdateCamera"))return (void*)(uintptr_t)0x1187f70;
@@ -245,6 +244,7 @@ static void test_modern_bindings(DK2ML_API *loader){
         memcpy(fixture+0x100,&nt,sizeof nt);
         bad_field=true;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();bad_field=false;
         missing_render_symbol=true;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();missing_render_symbol=false;
+        bad_render_symbol=true;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();bad_render_symbol=false;
         assert(gameplay_overlay_init(loader,NULL)==0);
         assert(entity_capacity==12000&&subscriptions==1&&published==1&&options_added==5&&hooks_created==1&&hooks_enabled==1);
         reset_registration_counts();

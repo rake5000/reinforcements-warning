@@ -13,8 +13,7 @@
 static const DK2ML_API *native_api;
 static bool overlay_enabled=true;
 /* Independent symbol identities from archived 113/114 PDBs. No global
- * relocation delta is used. 114 font symbols are resolved by name and
- * independently verified against the exact image by the private audit. */
+ * relocation delta is used. All bindings are named and RVA-checked. */
 typedef struct {
     unsigned version, timestamp, image_size, camera;
     unsigned client, server, gui, imgui, trigger, waypoints, human;
@@ -28,7 +27,7 @@ static const NativeModernProfile profile_113={
 static const NativeModernProfile profile_114={
     114,0x6b0f18c3,0x14c6000,0x1924d0,
     0x105d400,0x105f3b8,0x10315d8,0x105f400,0x2e13f0,0x2e4090,0x2025c0,
-    0x2fffb0,0x2fcb00,0x316c30,0x318830,0x1095b0,0,0
+    0x2fffb0,0x2fcb00,0x316c30,0x318830,0x1095b0,0x31f950,0x31fd00
 };
 static const NativeModernProfile *modern_profile;
 static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
@@ -586,6 +585,9 @@ static const struct {const char *type,*field;int offset;} modern_fields[]={
         {"Human_Template","type",256},{"Waypoints_Server","m_waypoints",312},
         {"Waypoints","m_vPoints",40},{"Waypoints","m_vParams",64},
         {"Waypoints::sPointParams","radius",8},
+        {"List<Vector3>","m_list",8},{"List<Vector3>","m_elements",16},
+        {"List<Waypoints::sPointParams>","m_list",8},{"List<Waypoints::sPointParams>","m_elements",16},
+        {"ImVector<ImGuiViewportP *>","Size",0},{"ImVector<ImGuiViewportP *>","Data",8},
         {"ImGuiContext","FrameCount",15784},{"ImGuiContext","FrameCountRendered",15792},
         {"ImGuiContext","Viewports",16424},{"ImGuiViewport","Pos",4},{"ImGuiViewport","Size",12},
         {"ImDrawList","_Data",56},{"ImDrawListSharedData","Font",8}
