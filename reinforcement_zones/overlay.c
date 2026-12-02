@@ -29,6 +29,13 @@ static const NativeModernProfile profile_114={
     0x105d400,0x105f3b8,0x10315d8,0x105f400,0x2e13f0,0x2e4090,0x2025c0,
     0x2fffb0,0x2fcb00,0x316c30,0x318830,0x1095b0,0x31f950,0x31fd00
 };
+/* DK2 114-B (Steam build reported 27084057), exact pair in private audit
+ * 46902970659. All addresses independently resolved; 114-A is retained. */
+static const NativeModernProfile profile_114_b={
+    114,0x6b0fe9fc,0x14a5000,0x187f60,
+    0x1039c60,0x103bc18,0x100de38,0x103bc60,0x2c9070,0x2cbd70,0x1f43c0,
+    0x2e7530,0x2e3810,0x2ffb60,0x301bd0,0xfad40,0x306070,0x3062e0
+};
 static const NativeModernProfile *modern_profile;
 static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
 static uintptr_t trigger_type,waypoints_type,human_template_type;
@@ -622,33 +629,50 @@ static bool modern_image_matches(const NativeModernProfile *profile){
 
 static bool bind_game(const DK2ML_API *loader){
     unsigned version=loader->GetGameVersion?loader->GetGameVersion():0;
-    modern_profile=version==113?&profile_113:version==114?&profile_114:NULL;
-    if(version!=112&&!modern_profile)return false;
+    modern_profile=NULL;
+    if(version!=112&&version!=113&&version!=114)return false;
     if(!loader->ResolveSymbol||!loader->GetFieldOffset)return false;
     uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
-    unsigned camera_rva=modern_profile?modern_profile->camera:0x187f70;
-    if(camera<=camera_rva)return false;
-    image=camera-camera_rva;
+    if(version==112){
+        if(camera<=0x187f70)return false;
+        image=camera-0x187f70;
+    }else{
+        /* Identify the actual mapped game, not its shared integer version.
+         * symtest maps the game separately from its own process executable. */
+        const NativeModernProfile *profiles[]={&profile_113,&profile_114,&profile_114_b};
+        for(unsigned i=0;i<sizeof profiles/sizeof profiles[0];++i){
+            const NativeModernProfile *candidate=profiles[i];
+            if(candidate->version!=version||camera<=candidate->camera)continue;
+            image=camera-candidate->camera;
+            if(modern_image_matches(candidate)){
+                modern_profile=candidate;
+                break;
+            }
+        }
+        if(!modern_profile){
+            loader->Log("Reinforcements Warning: game image identity differs from audited build %u.",version);
+            image=0;
+            return false;
+        }
+    }
     trigger_type=(uintptr_t)loader->ResolveSymbol("Trigger_Server::GetType");
     waypoints_type=(uintptr_t)loader->ResolveSymbol("Waypoints_Server::GetType");
     human_template_type=(uintptr_t)loader->ResolveSymbol("Human_Template::GetType");
     if(!trigger_type||!waypoints_type||!human_template_type)return false;
     if(modern_profile){
         const NativeModernProfile *profile=modern_profile;
-        if(!modern_image_matches(profile)){
-            loader->Log("Reinforcements Warning: game image identity differs from audited build %u.",version);
-            return false;
-        }
         if(!audit_modern_layout(loader))return false;
         client_slot=(uintptr_t)loader->ResolveSymbol("g_pGameClient");
         server_slot=(uintptr_t)loader->ResolveSymbol("g_pGameServer");
         gui_slot=(uintptr_t)loader->ResolveSymbol("g_pGameGUI");
         imgui_slot=(uintptr_t)loader->ResolveSymbol("GImGui");
         entity_capacity=12000;
-        return client_slot==image+profile->client&&server_slot==image+profile->server&&
+        bool matched=client_slot==image+profile->client&&server_slot==image+profile->server&&
                gui_slot==image+profile->gui&&imgui_slot==image+profile->imgui&&
                trigger_type==image+profile->trigger&&waypoints_type==image+profile->waypoints&&
                human_template_type==image+profile->human;
+        if(!matched)loader->Log("Reinforcements Warning: audited native slots or type identities differ for PE %08x.",profile->timestamp);
+        return matched;
     }
     client_slot=image+0xff0ea8;server_slot=image+0xff2838;
     gui_slot=image+0xfe71a8;imgui_slot=image+0xff2d48;

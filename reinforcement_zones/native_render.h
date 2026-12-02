@@ -247,9 +247,9 @@ static void *resolve_marker_render(const DK2ML_API *loader){
     viewport_draw_list=(void *)loader->ResolveSymbol("GetViewportDrawList");
     draw_polyline=(void *)loader->ResolveSymbol("ImDrawList::AddPolyline");
     draw_line=(void *)loader->ResolveSymbol("ImDrawList::AddLine");
-    draw_text=(void *)loader->ResolveSymbol("ImFont::RenderText");
+    draw_text=modern_profile?NULL:(void *)loader->ResolveSymbol("ImFont::RenderText");
     game_menu_open=(void *)loader->ResolveSymbol("GameGUI::IsAnyMenuOpened");
-    project_point=(void *)loader->ResolveSymbol("GameClient::ConvertMapToScreenCoords");
+    project_point=modern_profile?NULL:(void *)loader->ResolveSymbol("GameClient::ConvertMapToScreenCoords");
     if(!render||!viewport_draw_list||!draw_polyline||!draw_line||!game_menu_open)
         return NULL;
     if(modern_profile){
