@@ -112,7 +112,7 @@ static void format_marker_labels(const MarkerWave *marker,char first[64],char se
     bool scheduled=wave->remaining_ms>=0;
     bool identified=wave->trigger&&(scheduled||marker->pending_count==1);
     if(scheduled && show_countdown)snprintf(first,64,"%ds",(wave->remaining_ms+999)/1000);
-    if(!scheduled)snprintf(first,64,"%s",marker->mixed_status?"Multiple triggers":marker->status);
+    if(!scheduled && show_trigger_labels)snprintf(first,64,"%s",marker->mixed_status?"Multiple triggers":marker->status);
     if(show_wave_size&&identified){
         unsigned count=discovery_hostile_count(wave->trigger);
         if(count){

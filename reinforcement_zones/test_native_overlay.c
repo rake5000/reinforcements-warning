@@ -187,7 +187,8 @@ static void test_discovery(void){
     MarkerWave marker={0};char first[64],second[64];
     consider_wave(&marker,slow);consider_wave(&marker,fast);
     format_marker_labels(&marker,first,second);
-    assert(!strcmp(first,"5s \xc2\xb7 5 enemies")&&!*second);
+    assert(!strcmp(first,"5s \xc2\xb7 5 enemies"));
+    show_repeat=false;
     show_repeat=true;show_countdown=false;
     format_marker_labels(&marker,first,second);
     assert(!strcmp(first,"5 enemies")&&!strcmp(second,"Repeats every 6s"));
@@ -202,6 +203,10 @@ static void test_discovery(void){
     slow.enabled=false;slow.referenced=true;slow.flags=8;marker=(MarkerWave){0};
     consider_wave(&marker,slow);format_marker_labels(&marker,first,second);
     assert(!strcmp(first,"On signal \xc2\xb7 3 enemies"));
+    show_trigger_labels=false;format_marker_labels(&marker,first,second);
+    assert(!strcmp(first,"3 enemies"));
+    show_wave_size=false;format_marker_labels(&marker,first,second);assert(!*first);
+    show_trigger_labels=show_wave_size=true;
     const uint32_t high=10000;
     put_ptr(server,0x2e8+8*high,route[2]);
     links[2]=high;
@@ -260,7 +265,7 @@ static void test_modern_bindings(DK2ML_API *loader){
         bad_render_symbol=true;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();bad_render_symbol=false;
         assert(gameplay_overlay_init(loader,NULL)==0);
         assert(modern_profile==(build==0?&profile_113:build==1?&profile_114:&profile_114_b));
-        assert(entity_capacity==12000&&subscriptions==1&&published==1&&options_added==5&&hooks_created==1&&hooks_enabled==1);
+        assert(entity_capacity==12000&&subscriptions==1&&published==1&&options_added==6&&hooks_created==1&&hooks_enabled==1);
         reset_registration_counts();
     }
     mock_114_b=false;mock_game_version=115;assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();
@@ -276,7 +281,7 @@ int main(void){
     loader.Log=mock_log;loader.AddOption=mock_add;loader.PublishInterface=mock_publish;loader.Subscribe=mock_subscribe;loader.CreateSafeHook=mock_hook;loader.EnableHook=mock_enable;
     loader.GetTypeSize=mock_type_size;
     test_modern_bindings(&loader);
-    assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==5&&overlay_enabled&&show_countdown&&show_wave_size&&!show_repeat);
+    assert(gameplay_overlay_init(&loader,NULL)==0);assert(subscriptions==1&&published==1&&options_added==6&&overlay_enabled&&show_countdown&&show_wave_size&&show_repeat&&show_trigger_labels);
     *(bool*)enabled_option.value=false;enabled_option.onChange(&enabled_option,NULL);
     assert(!overlay_enabled&&GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==0);
     *(bool*)enabled_option.value=true;enabled_option.onChange(&enabled_option,NULL);
@@ -303,7 +308,7 @@ int main(void){
     assert(GetPrivateProfileIntW(L"Overlay",L"ShowWaveSize",9,overlay_config)==0);
     assert(GetPrivateProfileIntW(L"Overlay",L"ShowRepeat",9,overlay_config)==1);
     reset_module_settings();
-    assert(show_countdown&&show_wave_size&&!show_repeat);
+    assert(show_countdown&&show_wave_size&&show_repeat&&show_trigger_labels);
     test_discovery();
     test_render();
     test_113_projection();

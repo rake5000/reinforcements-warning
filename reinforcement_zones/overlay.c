@@ -40,7 +40,7 @@ static const NativeModernProfile *modern_profile;
 static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
 static uintptr_t trigger_type,waypoints_type,human_template_type;
 static unsigned entity_capacity=8000;
-static bool show_countdown=true,show_wave_size=true,show_repeat=false;
+static bool show_countdown=true,show_wave_size=true,show_repeat=true,show_trigger_labels=true;
 static wchar_t overlay_config[MAX_PATH];
 #endif
 typedef struct { float position[3], radius; uint32_t first, count; } Entry;
@@ -546,7 +546,8 @@ static const struct {
     {L"Enabled","Show reinforcement entry markers",&overlay_enabled,true},
     {L"ShowCountdown","Show countdown",&show_countdown,true},
     {L"ShowWaveSize","Show wave size",&show_wave_size,true},
-    {L"ShowRepeat","Show repeat behavior",&show_repeat,false}
+    {L"ShowRepeat","Show repeat behavior",&show_repeat,true},
+    {L"ShowTriggerLabels","Show trigger labels",&show_trigger_labels,true}
 };
 
 static void overlay_changed(const DK2ML_Option *option,void *user){
