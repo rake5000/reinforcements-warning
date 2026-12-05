@@ -544,10 +544,10 @@ static const struct {
     bool default_value;
 } overlay_options[]={
     {L"Enabled","Show reinforcement entry markers",&overlay_enabled,true},
+    {L"ShowTriggerLabels","Show trigger labels",&show_trigger_labels,true},
     {L"ShowCountdown","Show countdown",&show_countdown,true},
     {L"ShowWaveSize","Show wave size",&show_wave_size,true},
-    {L"ShowRepeat","Show repeat behavior",&show_repeat,true},
-    {L"ShowTriggerLabels","Show trigger labels",&show_trigger_labels,true}
+    {L"ShowRepeat","Show repeat behavior",&show_repeat,true}
 };
 
 static void overlay_changed(const DK2ML_Option *option,void *user){
