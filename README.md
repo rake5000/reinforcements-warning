@@ -11,3 +11,7 @@ The local development workspace stages the DLL and `mod.xml` through `maintenanc
 An unscheduled wave shows its trigger status, such as On combat, On entry, On rescue, or On signal. Mixed unscheduled sources share a Multiple triggers label. Once a wave is scheduled, the marker uses the earliest exact deadline and shows details from that same source.
 
 Countdown, wave size, trigger labels and repeat behavior are enabled by default. Repeat behavior uses a separate second line. All four options are available on the Modloader page and in the shared QOL mission settings window. The wave size is the number of hostile units configured for a wave. Repeat text describes its configured interval or a single wave per activation.
+
+## License
+
+Rake5000 source, tests, build scripts and original mod files use [PolyForm Noncommercial 1.0.0](PolyForm-Noncommercial-1.0.0.txt). See [LICENSE](LICENSE) for the required copyright notice. The bundled DK2 Modloader SDK header retains its MIT license; third-party code and assets retain their respective licenses.
