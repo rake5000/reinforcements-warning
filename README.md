@@ -6,6 +6,10 @@ On Windows, run `./build.ps1` from PowerShell with Zig on PATH, or pass `-Zig` w
 
 The local development workspace stages the DLL and `mod.xml` through `maintenance/deploy.ps1 -Module ReinforcementOverlay`. The plugin filename and settings identity match existing installs.
 
+## Dedicated Spawner support (0.4.5-dev)
+
+DK2 114-B adds discovery of hostile dedicated Spawner targets, using the audited native object library and existing trigger state. Wave size includes one hostile per dedicated Spawner target. The configured rearm delay is not presented as an exact next-arrival countdown; countdown resumes when the trigger schedules its next activation. Earlier builds retain their existing discovery behavior. Local build and in-game validation are pending.
+
 ## Marker details
 
 An unscheduled wave shows its trigger status, such as On combat, On entry, On rescue, or On signal. Mixed unscheduled sources share a Multiple triggers label. Once a wave is scheduled, the marker uses the earliest exact deadline and shows details from that same source.

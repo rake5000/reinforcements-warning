@@ -35,6 +35,52 @@ static unsigned discovery_hostile_count(uintptr_t trigger){
     return count>UINT32_MAX?UINT32_MAX:(unsigned)count;
 }
 
+/* Dedicated Spawner layout and ObjectLibrary hash lookup audited on 114-B.
+ * Read only: no game function calls or clone XML traversal. */
+static uintptr_t discovery_template_by_hash(uint32_t hash){
+    uintptr_t library=0,sentinel=0,buckets=0,bounds[2];
+    uint64_t mask=0,index=UINT64_C(14695981039346656037);
+    if(!object_library_slot||!read_memory(object_library_slot,&library,sizeof library)||!library||
+       !read_memory(library+0x08,&sentinel,sizeof sentinel)||!sentinel||
+       !read_memory(library+0x18,&buckets,sizeof buckets)||!buckets||
+       !read_memory(library+0x30,&mask,sizeof mask)||mask>0xffffff)return 0;
+    for(unsigned i=0;i<4;++i){
+        index^=(hash>>(8*i))&0xff;
+        index*=UINT64_C(1099511628211);
+    }
+    if(!read_memory(buckets+0x10*(index&mask),bounds,sizeof bounds)||
+       !bounds[0]||!bounds[1])return 0;
+    uintptr_t node=bounds[1];
+    for(unsigned i=0;i<SERVER_ENTITY_LIMIT&&node&&node!=sentinel;++i){
+        uint32_t key=0;
+        uintptr_t value=0,previous=0;
+        if(!read_memory(node+0x10,&key,sizeof key))return 0;
+        if(key==hash){
+            return read_memory(node+0x18,&value,sizeof value)?value:0;
+        }
+        if(node==bounds[0]||!read_memory(node+0x08,&previous,sizeof previous)||previous==node)break;
+        node=previous;
+    }
+    return 0;
+}
+
+static bool discovery_hostile_spawner(uintptr_t entity){
+    uint32_t hash=0,type=0;
+    if(!spawner_type||discovery_type(entity)!=spawner_type||
+       !read_memory(entity+0x138,&hash,sizeof hash))return false;
+    uintptr_t human=discovery_template_by_hash(hash);
+    return human&&discovery_human_template(human)&&
+           read_memory(human+0x100,&type,sizeof type)&&type==1;
+}
+
+static bool discovery_spawner_entry(uintptr_t entity,Entry *entry){
+    if(!read_memory(entity+0x6c,entry->position,sizeof entry->position))return false;
+    for(unsigned axis=0;axis<3;++axis)if(!isfinite(entry->position[axis]))return false;
+    if(fabsf(entry->position[1]-0.1f)<0.00001f)entry->position[1]=0;
+    entry->radius=0;
+    return true;
+}
+
 static bool discovery_entry(uintptr_t route,Entry *entry){
     uintptr_t points=0, details=0;
     int32_t count=0, detail_count=0;
@@ -103,20 +149,37 @@ static bool discover_reinforcements(uintptr_t server,unsigned *unresolved){
     unsigned source_count=0;
     for(unsigned id=1;id<entity_capacity;++id){
         uintptr_t trigger=entities[id];
-        if(discovery_type(trigger)!=trigger_type||!discovery_hostile_count(trigger))continue;
-        uintptr_t list;
-        int32_t count;
-        float origin[3];
-        bool found=false;
-        if(discovery_targets(trigger,&list,&count) &&
-           read_memory(trigger+0x6c,origin,sizeof origin) && isfinite(origin[0])&&isfinite(origin[2])){
+        if(discovery_type(trigger)!=trigger_type)continue;
+        unsigned inline_count=discovery_hostile_count(trigger),spawner_count=0;
+        uintptr_t list=0;
+        int32_t count=0;
+        bool valid_targets=discovery_targets(trigger,&list,&count);
+        bool spawners[MAX_ENTITY_TARGETS]={0};
+        if(spawner_type&&valid_targets){
             for(int32_t j=0;j<count;++j){
                 uint32_t target;
                 if(!read_memory(list+4*(uintptr_t)j,&target,sizeof target))break;
-                if(target>=entity_capacity||discovery_type(entities[target])!=waypoints_type)continue;
+                if(target<entity_capacity&&discovery_hostile_spawner(entities[target])){
+                    spawners[j]=true;
+                    ++spawner_count;
+                }
+            }
+        }
+        if(!inline_count&&!spawner_count)continue;
+        float origin[3];
+        bool found=false;
+        if(valid_targets&&read_memory(trigger+0x6c,origin,sizeof origin)&&
+           isfinite(origin[0])&&isfinite(origin[2])){
+            for(int32_t j=0;j<count;++j){
+                uint32_t target;
+                if(!read_memory(list+4*(uintptr_t)j,&target,sizeof target))break;
+                if(target>=entity_capacity)continue;
                 Entry entry={0};
-                Source source={id,origin[0],origin[2],referenced[id]};
-                if(discovery_entry(entities[target],&entry)&&discovery_add(entry,source,&source_count))found=true;
+                Source source={id,origin[0],origin[2],referenced[id],spawner_count};
+                bool valid=spawners[j]?discovery_spawner_entry(entities[target],&entry):
+                    inline_count&&discovery_type(entities[target])==waypoints_type&&
+                    discovery_entry(entities[target],&entry);
+                if(valid&&discovery_add(entry,source,&source_count))found=true;
             }
         }
         if(!found)++*unresolved;

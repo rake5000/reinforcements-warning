@@ -115,6 +115,7 @@ static void format_marker_labels(const MarkerWave *marker,char first[64],char se
     if(!scheduled && show_trigger_labels)snprintf(first,64,"%s",marker->mixed_status?"Multiple triggers":marker->status);
     if(show_wave_size&&identified){
         unsigned count=discovery_hostile_count(wave->trigger);
+        count=UINT32_MAX-count<wave->spawner_count?UINT32_MAX:count+wave->spawner_count;
         if(count){
             size_t used=strlen(first);
             snprintf(first+used,64-used,"%s%u %s",used?" \xc2\xb7 ":"",count,count==1?"enemy":"enemies");
@@ -123,7 +124,7 @@ static void format_marker_labels(const MarkerWave *marker,char first[64],char se
     if(show_repeat&&identified){
         if(wave->repeat_ms<0)snprintf(second,64,"One wave");
         else if(wave->repeat_ms>0)
-            snprintf(second,64,"Repeats every %.3gs",wave->repeat_ms/1000.0);
+            snprintf(second,64,wave->spawner_count?"Rearm delay: %.3gs":"Repeats every %.3gs",wave->repeat_ms/1000.0);
     }
 }
 

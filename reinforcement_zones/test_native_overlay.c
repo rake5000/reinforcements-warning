@@ -4,7 +4,7 @@
 #include <io.h>
 #include "overlay.c"
 _Static_assert(sizeof(Entry)==24,"scanner entry protocol");
-_Static_assert(sizeof(Source)==16,"scanner source protocol");
+_Static_assert(sizeof(Source)==20,"native source layout");
 static wchar_t test_directory[MAX_PATH];
 static unsigned subscriptions,published,options_added,hooks_created,hooks_enabled;
 static unsigned mock_game_version=112;
@@ -16,6 +16,8 @@ static void mock_log(const char *fmt,...){(void)fmt;}
 static const wchar_t *mock_config(void){return test_directory;}
 static void *mock_resolve(const char *name){
     if(mock_game_version==113||mock_game_version==114){
+        if(mock_114_b&&!strcmp(name,"Spawner_Server::GetType"))return (void*)(mock_image+0x2c81c0);
+        if(mock_114_b&&!strcmp(name,"g_pObjectLibrary"))return (void*)(mock_image+0x103b458);
         const bool newer=mock_game_version==114;
         static const struct {const char *name;unsigned r113,r114,r114b;} symbols[]={
             {"GameClient::UpdateCamera",0x1920e0,0x1924d0,0x187f60},
@@ -230,6 +232,59 @@ static void test_discovery(void){
     assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&!entry_count);
 }
 static void put_int(unsigned char *object,unsigned offset,int value){memcpy(object+offset,&value,4);}
+static void test_spawner_discovery(void){
+    static unsigned char server[0x2e8+8*SERVER_ENTITY_LIMIT];
+    unsigned char trigger[3][0x220]={0},spawn[4][0x148]={0},route[0x190]={0};
+    unsigned char human[0x108]={0},friendly[0x108]={0},library[0x38]={0};
+    unsigned char nodes[2][0x20]={0},sentinel[0x20]={0};
+    uintptr_t tv[]={0,trigger_type},sv[]={0,0x12345678},wv[]={0,waypoints_type};
+    uintptr_t hv[]={human_template_type,0},buckets[2]={(uintptr_t)nodes[0],(uintptr_t)nodes[1]};
+    uintptr_t library_pointer=(uintptr_t)library;
+    spawner_type=sv[1];object_library_slot=(uintptr_t)&library_pointer;
+    put_ptr(library,0x08,sentinel);put_ptr(library,0x18,buckets);
+    put_ptr(nodes[1],0x08,nodes[0]);put_int(nodes[0],0x10,9323540);
+    put_int(nodes[1],0x10,1654279292);put_ptr(nodes[0],0x18,human);put_ptr(nodes[1],0x18,friendly);
+    put_ptr(human,0,hv);human[0x100]=1;put_ptr(friendly,0,hv);
+    assert(discovery_template_by_hash(9323540)==(uintptr_t)human);
+    assert(discovery_template_by_hash(1654279292)==(uintptr_t)friendly);
+    assert(!discovery_template_by_hash(42));
+    put_ptr(server,0x28,server);
+    const uint32_t links[3][3]={{10,11,14},{12,0,0},{13,0,0}};
+    float positions[4][3]={{12.588f,0,-9.158f},{15.178f,0,-9.018f},{13.612f,0,-9.181f},{5,0,5}};
+    for(unsigned j=0;j<4;++j){
+        put_ptr(spawn[j],0,sv);memcpy(spawn[j]+0x6c,positions[j],sizeof positions[j]);
+        put_int(spawn[j],0x138,j==3?42:j==2?1654279292:9323540);
+        put_ptr(server,0x2e8+8*(10+j),spawn[j]);
+    }
+    float point[3]={1,0,1},detail[3]={0,1,1.2f};
+    put_ptr(route,0,wv);put_ptr(route,0x168,point);route[0x170]=1;
+    put_ptr(route,0x180,detail);route[0x188]=1;put_ptr(server,0x2e8+8*14,route);
+    for(unsigned j=0;j<3;++j){
+        put_ptr(trigger[j],0,tv);put_ptr(trigger[j],0x58,links[j]);trigger[j][0x60]=j==0?3:1;
+        put_int(trigger[j],0x10,j+1);put_ptr(server,0x2e8+8*(j+1),trigger[j]);
+    }
+    unsigned unresolved=0;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved);
+    assert(entry_count==2&&sources[0].spawner_count==2&&sources[1].spawner_count==2);
+    friendly[0x100]=1;unresolved=0;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved);
+    assert(entry_count==2&&entries[0].count==2&&sources[1].id==2&&sources[1].spawner_count==1);
+    put_ptr(trigger[0],0x120,human);trigger[0][0x150]=3;
+    assert(discover_reinforcements((uintptr_t)server,&unresolved)&&!unresolved&&entry_count==3);
+    LiveWave wave={.trigger=(uintptr_t)trigger[0],.remaining_ms=60000,.repeat_ms=20000,
+        .flags=1,.enabled=true,.spawner_count=2};
+    MarkerWave marker={0};char first[64],second[64];
+    consider_wave(&marker,wave);show_repeat=true;format_marker_labels(&marker,first,second);
+    assert(!strcmp(first,"60s \xc2\xb7 5 enemies")&&!strcmp(second,"Rearm delay: 20s"));
+    show_repeat=false;
+    Source source={1,0,0,0,2};
+    trigger[0][0x18c]=1;trigger[0][0x200]=1;put_int(trigger[0],0x174,20000);
+    put_int(trigger[0],0x1bc,90000);put_int(trigger[0],0x204,1);
+    assert(read_live_wave((uintptr_t)server,&source,70000,&wave)&&wave.remaining_ms==-1);
+    trigger[0][0x200]=0;put_int(trigger[0],0x1b8,150000);
+    assert(read_live_wave((uintptr_t)server,&source,90000,&wave)&&wave.remaining_ms==60000);
+    spawner_type=object_library_slot=0;
+}
 static void reset_registration_counts(void){
     subscriptions=published=options_added=hooks_created=hooks_enabled=0;
 }
@@ -286,7 +341,7 @@ int main(void){
     assert(!overlay_enabled&&GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==0);
     *(bool*)enabled_option.value=true;enabled_option.onChange(&enabled_option,NULL);
     assert(GetPrivateProfileIntW(L"Overlay",L"Enabled",9,overlay_config)==1);
-    Source source={1,7,9,0};
+    Source source={1,7,9,0,0};
     current_map=1;
     scan_started=true;entry_count=1;overlay_map_loaded(NULL,NULL);
     assert(!scan_started&&!entry_count&&!current_map);
@@ -310,6 +365,7 @@ int main(void){
     reset_module_settings();
     assert(show_countdown&&show_wave_size&&show_repeat&&show_trigger_labels);
     test_discovery();
+    test_spawner_discovery();
     test_render();
     test_113_projection();
     test_menu();

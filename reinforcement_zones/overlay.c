@@ -39,12 +39,17 @@ static const NativeModernProfile profile_114_b={
 static const NativeModernProfile *modern_profile;
 static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
 static uintptr_t trigger_type,waypoints_type,human_template_type;
+static uintptr_t spawner_type,object_library_slot;
 static unsigned entity_capacity=8000;
 static bool show_countdown=true,show_wave_size=true,show_repeat=true,show_trigger_labels=true;
 static wchar_t overlay_config[MAX_PATH];
 #endif
 typedef struct { float position[3], radius; uint32_t first, count; } Entry;
-typedef struct { uint32_t id; float x, z; uint32_t referenced; } Source;
+typedef struct { uint32_t id; float x, z; uint32_t referenced;
+#ifdef R5K_GAMEPLAY_NATIVE
+    unsigned spawner_count;
+#endif
+} Source;
 #ifndef R5K_GAMEPLAY_NATIVE
 #include "scanner_paths.h"
 #endif
@@ -223,6 +228,9 @@ typedef struct {
     int32_t remaining_ms, repeat_ms;
     uint32_t flags;
     bool enabled, referenced;
+#ifdef R5K_GAMEPLAY_NATIVE
+    unsigned spawner_count;
+#endif
 } LiveWave;
 
 // The local server stores entities by ID. Match the type and original X/Z
@@ -260,13 +268,20 @@ static bool read_live_wave(uintptr_t server,const Source *source,int32_t now,Liv
     if (!source->referenced && !(flags & 0x10) && fired > 0 &&
         ((repeat == -1 && finished) || (!enabled && limit >= 0 && fired >= limit)))
         return false;
-    *wave=(LiveWave){object,-1,repeat,flags,enabled,source->referenced!=0};
+    *wave=(LiveWave){.trigger=object,.remaining_ms=-1,.repeat_ms=repeat,
+        .flags=flags,.enabled=enabled,.referenced=source->referenced!=0};
+#ifdef R5K_GAMEPLAY_NATIVE
+    wave->spawner_count=source->spawner_count;
+#endif
 #ifdef R5K_GAMEPLAY_NATIVE
     // Update clears the finished latch when the repeat deadline passes.
     int32_t repeat_due;
     memcpy(&repeat_due, data + (0x1bc - 0x118), 4);
-    if (finished && repeat_due >= now) scheduled=repeat_due;
-    if (enabled && scheduled >= now && now >= 0 && (!finished || repeat_due >= now)) {
+    // Dedicated spawners rearm before their condition and normal delay are
+    // evaluated again. A rearm deadline is not a known next spawn deadline.
+    if (finished && repeat_due >= now && !source->spawner_count) scheduled=repeat_due;
+    if (enabled && scheduled >= now && now >= 0 &&
+        (!finished || (!source->spawner_count && repeat_due >= now))) {
 #else
     if (enabled && !finished && scheduled >= now && now >= 0) {
 #endif
@@ -631,6 +646,7 @@ static bool modern_image_matches(const NativeModernProfile *profile){
 static bool bind_game(const DK2ML_API *loader){
     unsigned version=loader->GetGameVersion?loader->GetGameVersion():0;
     modern_profile=NULL;
+    spawner_type=object_library_slot=0;
     if(version!=112&&version!=113&&version!=114)return false;
     if(!loader->ResolveSymbol||!loader->GetFieldOffset)return false;
     uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
@@ -673,6 +689,15 @@ static bool bind_game(const DK2ML_API *loader){
                trigger_type==image+profile->trigger&&waypoints_type==image+profile->waypoints&&
                human_template_type==image+profile->human;
         if(!matched)loader->Log("Reinforcements Warning: audited native slots or type identities differ for PE %08x.",profile->timestamp);
+        if(matched&&profile==&profile_114_b){
+            uintptr_t spawner=(uintptr_t)loader->ResolveSymbol("Spawner_Server::GetType");
+            uintptr_t library=(uintptr_t)loader->ResolveSymbol("g_pObjectLibrary");
+            if(spawner==image+0x2c81c0&&library==image+0x103b458){
+                spawner_type=spawner;object_library_slot=library;
+            }else{
+                loader->Log("Reinforcements Warning: dedicated Spawner bindings differ; retaining standard discovery.");
+            }
+        }
         return matched;
     }
     client_slot=image+0xff0ea8;server_slot=image+0xff2838;
