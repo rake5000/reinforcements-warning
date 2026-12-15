@@ -35,7 +35,7 @@ static unsigned discovery_hostile_count(uintptr_t trigger){
     return count>UINT32_MAX?UINT32_MAX:(unsigned)count;
 }
 
-/* Dedicated Spawner layout and ObjectLibrary hash lookup audited on 114-B.
+/* Dedicated Spawner layout and ObjectLibrary hash lookup audited on 114-B and statically matched on 115.
  * Read only: no game function calls or clone XML traversal. */
 static uintptr_t discovery_template_by_hash(uint32_t hash){
     uintptr_t library=0,sentinel=0,buckets=0,bounds[2];
