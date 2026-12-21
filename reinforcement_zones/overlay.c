@@ -12,7 +12,7 @@
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 static const DK2ML_API *native_api;
 static bool overlay_enabled=true;
-/* Independent symbol identities from archived 113/114/115 PDBs. No global
+/* Independent symbol identities from archived 113/114/116 PDBs. No global
  * relocation delta is used. All bindings are named and RVA-checked. */
 typedef struct {
     unsigned version, timestamp, image_size, camera;
@@ -36,12 +36,12 @@ static const NativeModernProfile profile_114_b={
     0x1039c60,0x103bc18,0x100de38,0x103bc60,0x2c9070,0x2cbd70,0x1f43c0,
     0x2e7530,0x2e3810,0x2ffb60,0x301bd0,0xfad40,0x306070,0x3062e0
 };
-/* DK2 115, Steam build 27417332; independently matched in the pinned
- * 115 migration research. Retain the earlier exact profiles. */
-static const NativeModernProfile profile_115={
-    115,0x6b212e63,0x155d000,0x19ed10,
-    0x10ec2b0,0x10ee298,0x10c0478,0x10ee2e0,0x2f88a0,0x2fb7d0,0x211480,
-    0x3196b0,0x315890,0x332eb0,0x334970,0x10b590,0x339a00,0x339de0
+/* DK2 116 symbol identities independently matched in the
+ * matching game PDB. */
+static const NativeModernProfile profile_116={
+    116,0x6b297a2e,0x1569000,0x19eea0,
+    0x10f1df0,0x10f3e08,0x10c5fb8,0x10f3e18,0x2fbb90,0x2feac0,0x211de0,
+    0x31c9a0,0x318b80,0x3361a0,0x337c60,0x10b600,0x33ccf0,0x33d0d0
 };
 static const NativeModernProfile *modern_profile;
 static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
@@ -654,7 +654,7 @@ static bool bind_game(const DK2ML_API *loader){
     unsigned version=loader->GetGameVersion?loader->GetGameVersion():0;
     modern_profile=NULL;
     spawner_type=object_library_slot=0;
-    if(version!=112&&version!=113&&version!=114&&version!=115)return false;
+    if(version!=112&&version!=113&&version!=114&&version!=116)return false;
     if(!loader->ResolveSymbol||!loader->GetFieldOffset)return false;
     uintptr_t camera=(uintptr_t)loader->ResolveSymbol("GameClient::UpdateCamera");
     if(version==112){
@@ -663,7 +663,7 @@ static bool bind_game(const DK2ML_API *loader){
     }else{
         /* Identify the actual mapped game, not its shared integer version.
          * symtest maps the game separately from its own process executable. */
-        const NativeModernProfile *profiles[]={&profile_113,&profile_114,&profile_114_b,&profile_115};
+        const NativeModernProfile *profiles[]={&profile_113,&profile_114,&profile_114_b,&profile_116};
         for(unsigned i=0;i<sizeof profiles/sizeof profiles[0];++i){
             const NativeModernProfile *candidate=profiles[i];
             if(candidate->version!=version||camera<=candidate->camera)continue;
@@ -696,17 +696,17 @@ static bool bind_game(const DK2ML_API *loader){
                trigger_type==image+profile->trigger&&waypoints_type==image+profile->waypoints&&
                human_template_type==image+profile->human;
         if(!matched)loader->Log("Reinforcements Warning: audited native slots or type identities differ for PE %08x.",profile->timestamp);
-        if(matched&&(profile==&profile_114_b||profile==&profile_115)){
-            const bool v115=profile==&profile_115;
+        if(matched&&(profile==&profile_114_b||profile==&profile_116)){
+            const bool v116=profile==&profile_116;
             uintptr_t spawner=(uintptr_t)loader->ResolveSymbol("Spawner_Server::GetType");
             uintptr_t library=(uintptr_t)loader->ResolveSymbol("g_pObjectLibrary");
             // Only the optional dedicated Spawner path needs this additional layout.
             // Keep the already validated 114-B path unchanged.
-            bool spawner_layout=!v115||
+            bool spawner_layout=!v116||
                 (loader->GetTypeSize("Spawner_Server")==328&&
                  loader->GetFieldOffset("Spawner_Server","m_spawnEntityTemplate")==312);
-            if(spawner_layout&&spawner==image+(v115?0x2f7b80:0x2c81c0)&&
-               library==image+(v115?0x10edac8:0x103b458)){
+            if(spawner_layout&&spawner==image+(v116?0x2fae70:0x2c81c0)&&
+               library==image+(v116?0x10f3600:0x103b458)){
                 spawner_type=spawner;object_library_slot=library;
             }else{
                 loader->Log("Reinforcements Warning: dedicated Spawner bindings or layout differ; retaining standard discovery.");
