@@ -18,20 +18,20 @@ static void *mock_resolve(const char *name){
     if(mock_game_version==113||mock_game_version==114||mock_game_version==116){
         const bool v116=mock_game_version==116;
         if((mock_114_b||v116)&&!strcmp(name,"Spawner_Server::GetType"))
-            return missing_spawner_symbol?NULL:(void*)(mock_image+(v116?0x2fae70:0x2c81c0));
-        if((mock_114_b||v116)&&!strcmp(name,"g_pObjectLibrary"))return (void*)(mock_image+(v116?0x10f3600:0x103b458));
+            return missing_spawner_symbol?NULL:(void*)(mock_image+(v116?0x305fc0:0x2c81c0));
+        if((mock_114_b||v116)&&!strcmp(name,"g_pObjectLibrary"))return (void*)(mock_image+(v116?0x11105f0:0x103b458));
         const bool newer=mock_game_version==114;
         static const struct {const char *name;unsigned r113,r114,r114b,r115;} symbols[]={
-            {"GameClient::UpdateCamera",0x1920e0,0x1924d0,0x187f60,0x19eea0},
-            {"g_pGameClient",0x105d3f0,0x105d400,0x1039c60,0x10f1df0},{"g_pGameServer",0x105f398,0x105f3b8,0x103bc18,0x10f3e08},
-            {"g_pGameGUI",0x10315c8,0x10315d8,0x100de38,0x10c5fb8},{"GImGui",0x105f3e0,0x105f400,0x103bc60,0x10f3e18},
-            {"Trigger_Server::GetType",0x2e0c40,0x2e13f0,0x2c9070,0x2fbb90},
-            {"Waypoints_Server::GetType",0x2e38e0,0x2e4090,0x2cbd70,0x2feac0},
-            {"Human_Template::GetType",0x201df0,0x2025c0,0x1f43c0,0x211de0},
-            {"ImGui::Render",0x2ff800,0x2fffb0,0x2e7530,0x31c9a0},{"GetViewportDrawList",0x2fc350,0x2fcb00,0x2e3810,0x318b80},
-            {"ImDrawList::AddPolyline",0x316480,0x316c30,0x2ffb60,0x3361a0},{"ImDrawList::AddLine",0x318080,0x318830,0x301bd0,0x337c60},
-            {"GameGUI::IsAnyMenuOpened",0x109080,0x1095b0,0xfad40,0x10b600},
-            {"ImFont::CalcTextSizeA",0x31f1a0,0x31f950,0x306070,0x33ccf0},{"ImFont::RenderChar",0x31f550,0x31fd00,0x3062e0,0x33d0d0}
+            {"GameClient::UpdateCamera",0x1920e0,0x1924d0,0x187f60,0x1a67e0},
+            {"g_pGameClient",0x105d3f0,0x105d400,0x1039c60,0x110ede0},{"g_pGameServer",0x105f398,0x105f3b8,0x103bc18,0x1110df8},
+            {"g_pGameGUI",0x10315c8,0x10315d8,0x100de38,0x10e2fa8},{"GImGui",0x105f3e0,0x105f400,0x103bc60,0x1110e08},
+            {"Trigger_Server::GetType",0x2e0c40,0x2e13f0,0x2c9070,0x306d50},
+            {"Waypoints_Server::GetType",0x2e38e0,0x2e4090,0x2cbd70,0x309ce0},
+            {"Human_Template::GetType",0x201df0,0x2025c0,0x1f43c0,0x21a1b0},
+            {"ImGui::Render",0x2ff800,0x2fffb0,0x2e7530,0x327e00},{"GetViewportDrawList",0x2fc350,0x2fcb00,0x2e3810,0x323fc0},
+            {"ImDrawList::AddPolyline",0x316480,0x316c30,0x2ffb60,0x3414f0},{"ImDrawList::AddLine",0x318080,0x318830,0x301bd0,0x342fc0},
+            {"GameGUI::IsAnyMenuOpened",0x109080,0x1095b0,0xfad40,0x10e7e0},
+            {"ImFont::CalcTextSizeA",0x31f1a0,0x31f950,0x306070,0x347fe0},{"ImFont::RenderChar",0x31f550,0x31fd00,0x3062e0,0x3483c0}
         };
         if(missing_render_symbol&&!strcmp(name,"ImFont::RenderChar"))return NULL;
         for(unsigned i=0;i<sizeof symbols/sizeof symbols[0];++i)
@@ -96,11 +96,11 @@ static void mock_text(void *font,void *list,float size,MarkerVec2 pos,uint32_t c
            end-begin==2&&!strcmp(begin,"9s")&&wrap==0&&!fine);++labels;
 }
 static DK2ML_Status mock_hook(void *target,DK2ML_PreFn pre,DK2ML_PostFn post,void *user){
-    unsigned rva=mock_game_version==116?0x31c9a0:mock_game_version==114?(mock_114_b?0x2e7530:0x2fffb0):mock_game_version==113?0x2ff800:0x2d5bc0;
+    unsigned rva=mock_game_version==116?0x327e00:mock_game_version==114?(mock_114_b?0x2e7530:0x2fffb0):mock_game_version==113?0x2ff800:0x2d5bc0;
     assert(target==(void*)(image+rva)&&pre==marker_render_pre&&!post&&!user);++hooks_created;return DK2ML_OK;
 }
 static DK2ML_Status mock_enable(void *target){
-    unsigned rva=mock_game_version==116?0x31c9a0:mock_game_version==114?(mock_114_b?0x2e7530:0x2fffb0):mock_game_version==113?0x2ff800:0x2d5bc0;
+    unsigned rva=mock_game_version==116?0x327e00:mock_game_version==114?(mock_114_b?0x2e7530:0x2fffb0):mock_game_version==113?0x2ff800:0x2d5bc0;
     assert(target==(void*)(image+rva));++hooks_enabled;return DK2ML_OK;
 }
 static bool simulate_menu_open;
@@ -309,11 +309,11 @@ static void test_modern_bindings(DK2ML_API *loader){
         unsigned version=build==0?113:build==3?116:114;
         mock_game_version=version;
         mock_114_b=build==2;
-        nt.OptionalHeader.SizeOfImage=version==116?0x1569000:mock_114_b?0x14a5000:0x14c6000;
+        nt.OptionalHeader.SizeOfImage=version==116?0x1586000:mock_114_b?0x14a5000:0x14c6000;
         nt.FileHeader.TimeDateStamp=0;
         memcpy(fixture+0x100,&nt,sizeof nt);
         assert(gameplay_overlay_init(loader,NULL)!=0);assert_no_registration();
-        nt.FileHeader.TimeDateStamp=version==116?0x6b297a2e:version==113?0x6b0b39d0:mock_114_b?0x6b0fe9fc:0x6b0f18c3;
+        nt.FileHeader.TimeDateStamp=version==116?0x6b2bada8:version==113?0x6b0b39d0:mock_114_b?0x6b0fe9fc:0x6b0f18c3;
         memcpy(fixture+0x100,&nt,sizeof nt);
         /* Correct version and camera symbol are not sufficient: wrong image size
          * must fail before options, subscriptions or hooks are installed. */
@@ -329,7 +329,7 @@ static void test_modern_bindings(DK2ML_API *loader){
         assert(modern_profile==(build==0?&profile_113:build==1?&profile_114:build==2?&profile_114_b:&profile_116));
         assert(entity_capacity==12000&&subscriptions==1&&published==1&&options_added==6&&hooks_created==1&&hooks_enabled==1);
         if(build==3){
-            assert(spawner_type==mock_image+0x2fae70&&object_library_slot==mock_image+0x10f3600);
+            assert(spawner_type==mock_image+0x305fc0&&object_library_slot==mock_image+0x11105f0);
             reset_registration_counts();
             missing_spawner_symbol=true;
             assert(gameplay_overlay_init(loader,NULL)==0);

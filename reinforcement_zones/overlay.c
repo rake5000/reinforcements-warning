@@ -39,9 +39,9 @@ static const NativeModernProfile profile_114_b={
 /* DK2 116 symbol identities independently matched in the
  * matching game PDB. */
 static const NativeModernProfile profile_116={
-    116,0x6b297a2e,0x1569000,0x19eea0,
-    0x10f1df0,0x10f3e08,0x10c5fb8,0x10f3e18,0x2fbb90,0x2feac0,0x211de0,
-    0x31c9a0,0x318b80,0x3361a0,0x337c60,0x10b600,0x33ccf0,0x33d0d0
+    116,0x6b2bada8,0x1586000,0x1a67e0,
+    0x110ede0,0x1110df8,0x10e2fa8,0x1110e08,0x306d50,0x309ce0,0x21a1b0,
+    0x327e00,0x323fc0,0x3414f0,0x342fc0,0x10e7e0,0x347fe0,0x3483c0
 };
 static const NativeModernProfile *modern_profile;
 static uintptr_t client_slot,server_slot,gui_slot,imgui_slot;
@@ -705,8 +705,8 @@ static bool bind_game(const DK2ML_API *loader){
             bool spawner_layout=!v116||
                 (loader->GetTypeSize("Spawner_Server")==328&&
                  loader->GetFieldOffset("Spawner_Server","m_spawnEntityTemplate")==312);
-            if(spawner_layout&&spawner==image+(v116?0x2fae70:0x2c81c0)&&
-               library==image+(v116?0x10f3600:0x103b458)){
+            if(spawner_layout&&spawner==image+(v116?0x305fc0:0x2c81c0)&&
+               library==image+(v116?0x11105f0:0x103b458)){
                 spawner_type=spawner;object_library_slot=library;
             }else{
                 loader->Log("Reinforcements Warning: dedicated Spawner bindings or layout differ; retaining standard discovery.");
