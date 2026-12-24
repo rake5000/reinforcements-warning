@@ -1,6 +1,6 @@
 # Rake5000 Reinforcements Warning
 
-A native Door Kickers 2 Modloader plugin that displays hostile reinforcement entry markers and available live countdowns. The plugin reads the loaded mission directly and requires no Python installation. Version 0.4.6 supports Door Kickers 2 1.15 and targets Modloader 2.0.2 (API 3). The DLL retains 1.12 and 1.13 compatibility paths and separate exact descriptors for both 1.14 builds (114-A and 114-B). The 0.4.3-dev baseline passed offline validation on all four archived EXE/PDB pairs, and the maintainer confirmed the 114-B installation works in game on 2026-12-02. The maintainer confirmed 0.4.4-dev works in game. Version 0.4.4 adds a trigger-label option and enables repeat details by default. See PORTING_114.md and REGRESSION_REQUIREMENTS.md. When used with Gameplay Tweaks, use a version without the old embedded overlay.
+A native Door Kickers 2 Modloader plugin that displays hostile reinforcement entry markers and available live countdowns. The plugin reads the loaded mission directly and requires no Python installation. Version 0.4.9-dev supports Door Kickers 2 1.16 and targets Modloader API 3; version 0.4.6 introduced 1.15 support. The DLL retains 1.12 and 1.13 compatibility paths and separate exact descriptors for both 1.14 builds (114-A and 114-B). The 0.4.3-dev baseline passed offline validation on all four archived EXE/PDB pairs, and the maintainer confirmed the 114-B installation works in game on 2026-12-02. The maintainer confirmed 0.4.4-dev works in game. Version 0.4.4 adds a trigger-label option and enables repeat details by default. See PORTING_114.md and REGRESSION_REQUIREMENTS.md. When used with Gameplay Tweaks, use a version without the old embedded overlay.
 
 On Windows, run `./build.ps1` from PowerShell with Zig on PATH, or pass `-Zig` with the executable path. The script runs the native tests and produces `build/Rake5000ReinforcementOverlay.dll`. Pass `-GameFolder` and the path to the Modloader SDK's `symtest.exe` via `-Symtest` for offline loader validation. The bundled Modloader SDK header carries its MIT notice in enemy_autopause/sdk/LICENSE.
 
@@ -13,6 +13,10 @@ DK2 114-B adds discovery of hostile dedicated Spawner targets, using the audited
 ## DK2 1.15 support (0.4.6)
 
 Adds the exact Steam build 27417332 descriptor (PE timestamp `0x6b212e63`, image size `0x155d000`) from [pinned static research](https://github.com/rake5000/dk2-symbol-checks/blob/78a6a0254010dd4c62761f8251c925eb8b65a8c9/handover/115/README.md#7-reinforcements-warning). The existing modern type/field checks, matrix projection, glyph renderer, Escape suppression and trigger lifecycle apply unchanged. Dedicated hostile Spawner discovery uses the 115 type and object-library addresses, with the same bounded read-only hash lookup; if its optional bindings or layout differ, ordinary discovery remains available. Settings and package identity are unchanged. The manifest now declares 115. The existing `Native Reinforcement Overlay ready` log is retained and is only emitted after successful initialization. The 0.4.6-dev candidate passed local build, regression and offline initialization checks on 1.15. The maintainer confirmed the in-game result.
+
+## Native marker icon (0.4.9-dev)
+
+Reuses the stock `data/textures/gui_ingame/token_reinforcements_enemy.dds` through the game's texture manager and existing ImGui overlay. Countdown, wave size, trigger and repeat labels remain unchanged. The previous diamond remains available if the game texture or optional image bindings are unavailable.
 
 ## Marker details
 

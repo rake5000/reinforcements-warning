@@ -144,6 +144,13 @@ static void test_113_projection(void){
     free(client);
 }
 
+static unsigned native_icons;
+static void mock_draw_icon(void *list,void *texture,const MarkerVec2 *min,const MarkerVec2 *max,
+                           const MarkerVec2 *uv_min,const MarkerVec2 *uv_max,uint32_t color){
+    assert(list&&texture==(void*)17&&min->x==36&&min->y==36&&max->x==64&&max->y==64);
+    assert(uv_min->x==0&&uv_min->y==0&&uv_max->x==1&&uv_max->y==1&&color==0xffffffff);
+    ++native_icons;
+}
 static void test_render(void){
     project_point=mock_project;draw_polyline=mock_polyline;draw_line=mock_line;draw_text=mock_text;
     const MarkerViewport view={{0,0},{100,100}};
@@ -162,6 +169,12 @@ static void test_render(void){
     draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,&timed);
     assert(polylines==4&&labels==2);
     show_countdown=true;
+    entry.position[0]=entry.position[2]=50;
+    draw_image=mock_draw_icon;
+    marker_icon.gl_name=17;marker_icon.uv_min=(MarkerVec2){0,0};marker_icon.uv_max=(MarkerVec2){1,1};
+    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,&timed);
+    assert(native_icons==1&&polylines==4&&lines==4&&labels==4);
+    marker_icon.gl_name=0;draw_image=NULL;
 }
 static void put_ptr(unsigned char *object,unsigned offset,const void *value){memcpy(object+offset,&value,sizeof value);}
 static void test_discovery(void){

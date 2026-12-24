@@ -10,6 +10,78 @@ static void *(*measure_text)(void*,MarkerVec2*,float,float,float,const char*,con
 static void (*draw_glyph)(void*,void*,float,MarkerVec2,unsigned,unsigned short);
 static project_fn project_point;
 static bool (*game_menu_open)(void *);
+static void (*draw_image)(void *,void *,const MarkerVec2 *,const MarkerVec2 *,
+                          const MarkerVec2 *,const MarkerVec2 *,uint32_t);
+static uintptr_t marker_texture_manager_slot;
+static unsigned (*marker_texture_load)(void *,const char *,bool);
+static const void *(*marker_texture_get)(const void *,unsigned);
+static int marker_texture_id_offset,marker_texture_atlas_offset;
+static int marker_texture_uv_min_offset,marker_texture_uv_max_offset;
+static uintptr_t marker_texture_manager;
+static unsigned marker_texture_slot;
+static bool marker_texture_attempted;
+static struct {unsigned gl_name;MarkerVec2 uv_min,uv_max;} marker_icon;
+static const char marker_texture_path[]="data/textures/gui_ingame/token_reinforcements_enemy.dds";
+
+// The engine's texture slot is not an ImGui texture ID. TextureManagerImpl::Get
+// returns a Texture whose id field is the OpenGL name passed to glBindTexture.
+// The native ImGui OpenGL backend accepts that same name, including atlas UVs.
+static void resolve_marker_texture(const DK2ML_API *loader){
+    draw_image=NULL;
+    marker_texture_manager_slot=0;marker_texture_manager=0;
+    marker_texture_slot=0;marker_texture_attempted=false;marker_icon.gl_name=0;
+    if(!modern_profile||!loader->GetTypeSize)return;
+    void *add_image=loader->ResolveSymbol("?AddImage@ImDrawList@@QEAAXPEAXAEBUImVec2@@111I@Z");
+    if(!add_image)add_image=loader->ResolveSymbol("ImDrawList::AddImage");
+    marker_texture_manager_slot=(uintptr_t)loader->ResolveSymbol("g_textureManager");
+    marker_texture_load=(void *)loader->ResolveSymbol("?Load@TextureManagerImpl@@UEAAIPEBD_N@Z");
+    marker_texture_get=(void *)loader->ResolveSymbol("?Get@TextureManagerImpl@@UEBAPEBUTexture@@I@Z");
+    if(!marker_texture_load)marker_texture_load=(void *)loader->ResolveSymbol("TextureManagerImpl::Load");
+    if(!marker_texture_get)marker_texture_get=(void *)loader->ResolveSymbol("TextureManagerImpl::Get");
+    const unsigned size=loader->GetTypeSize("Texture");
+    marker_texture_id_offset=loader->GetFieldOffset("Texture","id");
+    marker_texture_atlas_offset=loader->GetFieldOffset("Texture","bAtlassed");
+    marker_texture_uv_min_offset=loader->GetFieldOffset("Texture","atlasCoordsMin");
+    marker_texture_uv_max_offset=loader->GetFieldOffset("Texture","atlasCoordsMax");
+    const int offsets[]={marker_texture_id_offset,marker_texture_atlas_offset,
+                         marker_texture_uv_min_offset,marker_texture_uv_max_offset};
+    const unsigned widths[]={sizeof(unsigned),sizeof(unsigned char),sizeof(MarkerVec2),sizeof(MarkerVec2)};
+    if(!add_image||!marker_texture_manager_slot||!marker_texture_load||!marker_texture_get)return;
+    for(unsigned i=0;i<4;++i)
+        if(offsets[i]<0||(unsigned)offsets[i]>size||widths[i]>size-(unsigned)offsets[i])return;
+    draw_image=add_image;
+}
+static void refresh_marker_texture(void){
+    marker_icon.gl_name=0;
+    if(!draw_image)return;
+    uintptr_t manager=0;
+    if(!read_memory(marker_texture_manager_slot,&manager,sizeof manager)||!manager)return;
+    if(manager!=marker_texture_manager){
+        marker_texture_manager=manager;
+        marker_texture_attempted=false;marker_texture_slot=0;
+    }
+    // Cache one native resource reference for the process; the manager owns
+    // its lifetime and handles texture reloads. Read the current GL name each
+    // frame rather than caching the GPU object through a reload.
+    if(!marker_texture_attempted){
+        marker_texture_attempted=true;
+        marker_texture_slot=marker_texture_load((void *)manager,marker_texture_path,true);
+        if(native_api&&native_api->Log)
+            native_api->Log("Reinforcements Warning: %s stock reinforcement icon.",
+                marker_texture_slot?"loaded":"could not load");
+    }
+    if(!marker_texture_slot)return;
+    uintptr_t tex=(uintptr_t)marker_texture_get((void *)manager,marker_texture_slot);
+    if(!tex)return;
+    unsigned name=0;unsigned char atlassed=0;
+    MarkerVec2 uv_min={0,0},uv_max={1,1};
+    if(!read_memory(tex+marker_texture_id_offset,&name,sizeof name)||!name||
+       !read_memory(tex+marker_texture_atlas_offset,&atlassed,sizeof atlassed))return;
+    if(atlassed&&(!read_memory(tex+marker_texture_uv_min_offset,&uv_min,sizeof uv_min)||
+                  !read_memory(tex+marker_texture_uv_max_offset,&uv_max,sizeof uv_max)))return;
+    if(!isfinite(uv_min.x)||!isfinite(uv_min.y)||!isfinite(uv_max.x)||!isfinite(uv_max.y))return;
+    marker_icon.gl_name=name;marker_icon.uv_min=uv_min;marker_icon.uv_max=uv_max;
+}
 
 /* World-camera projection, extracted from the tested QOL 1.13 approach.
 
@@ -169,21 +241,29 @@ static void draw_map_marker(void *list,void *font,uintptr_t client,const MarkerV
     const float extent=15;
     if(center.x+extent<view->origin.x||center.y+extent<view->origin.y||
        center.x-extent>view->origin.x+view->size.x||center.y-extent>view->origin.y+view->size.y)return;
-    const MarkerVec2 points[]={
-        {center.x,center.y-11},{center.x+11,center.y},
-        {center.x,center.y+11},{center.x-11,center.y}
-    };
-    draw_polyline(list,points,4,edge,1,4.0f);
-    draw_polyline(list,points,4,red,1,1.8f);
-    const MarkerVec2 a={center.x,center.y-5},b={center.x,center.y+1};
-    const MarkerVec2 c={center.x,center.y+3},d={center.x,center.y+5};
-    draw_line(list,&a,&b,red,1.8f);
-    draw_line(list,&c,&d,red,1.8f);
+    const bool native_icon=draw_image&&marker_icon.gl_name;
+    if(native_icon){
+        const MarkerVec2 min={center.x-14,center.y-14},max={center.x+14,center.y+14};
+        draw_image(list,(void *)(uintptr_t)marker_icon.gl_name,&min,&max,
+                   &marker_icon.uv_min,&marker_icon.uv_max,0xffffffff);
+    }else{
+        // Keep the existing warning visible if the native image is unavailable.
+        const MarkerVec2 points[]={
+            {center.x,center.y-11},{center.x+11,center.y},
+            {center.x,center.y+11},{center.x-11,center.y}
+        };
+        draw_polyline(list,points,4,edge,1,4.0f);
+        draw_polyline(list,points,4,red,1,1.8f);
+        const MarkerVec2 a={center.x,center.y-5},b={center.x,center.y+1};
+        const MarkerVec2 c={center.x,center.y+3},d={center.x,center.y+5};
+        draw_line(list,&a,&b,red,1.8f);
+        draw_line(list,&c,&d,red,1.8f);
+    }
     if(font){
         char first[64],second[64];
         format_marker_labels(wave,first,second);
-        marker_label(list,font,view,center,first,12);
-        marker_label(list,font,view,center,second,28);
+        marker_label(list,font,view,center,first,native_icon?16:12);
+        marker_label(list,font,view,center,second,native_icon?32:28);
     }
 }
 
@@ -235,6 +315,7 @@ static int marker_render_pre(DK2ML_Regs *regs,void *user){
             uintptr_t shared=0;
             list=viewport_draw_list((void *)viewport,0,"##ReinforcementMap");
             if(!list)break;
+            refresh_marker_texture();
             if(read_memory((uintptr_t)list+0x38,&shared,sizeof shared)&&shared)
                 read_memory(shared+8,&font,sizeof font);
         }
@@ -272,6 +353,8 @@ static void *resolve_marker_render(const DK2ML_API *loader){
        (uintptr_t)draw_polyline!=image+0x2edcd0||(uintptr_t)draw_line!=image+0x2efee0||
        (uintptr_t)draw_text!=image+0x2f49d0||(uintptr_t)game_menu_open!=image+0xfb320||(uintptr_t)project_point!=image+0x184d70))
         return NULL;
+    resolve_marker_texture(loader);
+    if(modern_profile&&!draw_image)loader->Log("Reinforcements Warning: native icon bindings unavailable; retaining previous marker.");
     return render;
 }
 
