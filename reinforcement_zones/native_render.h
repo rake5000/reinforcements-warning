@@ -1,4 +1,5 @@
 /* ImGui::Render consumes the main viewport background list before its windows. */
+#include <stddef.h>
 typedef struct {float x,y;} MarkerVec2;
 typedef struct {MarkerVec2 origin,size;} MarkerViewport;
 typedef struct {int32_t left,bottom,width,height;} MarkerProjection;
@@ -10,29 +11,58 @@ static void *(*measure_text)(void*,MarkerVec2*,float,float,float,const char*,con
 static void (*draw_glyph)(void*,void*,float,MarkerVec2,unsigned,unsigned short);
 static project_fn project_point;
 static bool (*game_menu_open)(void *);
-static void (*draw_image)(void *,void *,const MarkerVec2 *,const MarkerVec2 *,
-                          const MarkerVec2 *,const MarkerVec2 *,uint32_t);
+typedef struct {MarkerVec2 pos,uv;uint32_t color;} MarkerDrawVert;
+_Static_assert(sizeof(MarkerDrawVert)==20,"ImDrawVert ABI");
+typedef struct {unsigned gl_name;MarkerVec2 uv_min,uv_max;} MarkerTexture;
+static void (*marker_reserve)(void *,int,int);
+static void (*marker_push_texture)(void *,void *);
+static void (*marker_pop_texture)(void *);
+static int marker_vtx_write,marker_idx_write,marker_vtx_current;
+static bool marker_mesh_ready;
 static uintptr_t marker_texture_manager_slot;
 static unsigned (*marker_texture_load)(void *,const char *,bool);
 static const void *(*marker_texture_get)(const void *,unsigned);
 static int marker_texture_id_offset,marker_texture_atlas_offset;
 static int marker_texture_uv_min_offset,marker_texture_uv_max_offset;
 static uintptr_t marker_texture_manager;
-static unsigned marker_texture_slot;
+static unsigned marker_texture_slot,marker_outline_slot;
 static bool marker_texture_attempted;
-static struct {unsigned gl_name;MarkerVec2 uv_min,uv_max;} marker_icon;
+static MarkerTexture marker_icon,marker_outline;
 static const char marker_texture_path[]="data/textures/gui_ingame/token_reinforcements_enemy.dds";
+static const char marker_outline_path[]="data/textures/gui_ingame/zone_objective.dds";
 
-// The engine's texture slot is not an ImGui texture ID. TextureManagerImpl::Get
-// returns a Texture whose id field is the OpenGL name passed to glBindTexture.
-// The native ImGui OpenGL backend accepts that same name, including atlas UVs.
+static bool marker_field_fits(unsigned size,int offset,unsigned width){
+    return offset>=0&&(unsigned)offset<=size&&width<=size-(unsigned)offset;
+}
+// TextureManagerImpl::Get returns the OpenGL name in Texture::id.
+// Submit the original planar mesh through ImGui's existing texture/vertex
+// buffers rather than creating world entities or submitting a black square.
 static void resolve_marker_texture(const DK2ML_API *loader){
-    draw_image=NULL;
+    marker_mesh_ready=false;
     marker_texture_manager_slot=0;marker_texture_manager=0;
-    marker_texture_slot=0;marker_texture_attempted=false;marker_icon.gl_name=0;
+    marker_texture_slot=marker_outline_slot=0;marker_texture_attempted=false;
+    marker_icon.gl_name=marker_outline.gl_name=0;
     if(!modern_profile||!loader->GetTypeSize)return;
-    void *add_image=loader->ResolveSymbol("?AddImage@ImDrawList@@QEAAXPEAXAEBUImVec2@@111I@Z");
-    if(!add_image)add_image=loader->ResolveSymbol("ImDrawList::AddImage");
+    marker_reserve=(void *)loader->ResolveSymbol("?PrimReserve@ImDrawList@@QEAAXHH@Z");
+    marker_push_texture=(void *)loader->ResolveSymbol("?PushTextureID@ImDrawList@@QEAAXPEAX@Z");
+    marker_pop_texture=(void *)loader->ResolveSymbol("?PopTextureID@ImDrawList@@QEAAXXZ");
+    if(!marker_reserve)marker_reserve=(void *)loader->ResolveSymbol("ImDrawList::PrimReserve");
+    if(!marker_push_texture)marker_push_texture=(void *)loader->ResolveSymbol("ImDrawList::PushTextureID");
+    if(!marker_pop_texture)marker_pop_texture=(void *)loader->ResolveSymbol("ImDrawList::PopTextureID");
+    if(!marker_reserve||!marker_push_texture||!marker_pop_texture)return;
+    const unsigned vert_size=loader->GetTypeSize("ImDrawVert");
+    const unsigned idx_size=loader->GetTypeSize("ImDrawIdx");
+    const unsigned list_size=loader->GetTypeSize("ImDrawList");
+    if(vert_size!=sizeof(MarkerDrawVert)||(idx_size&&idx_size!=sizeof(uint16_t))||
+       loader->GetFieldOffset("ImDrawVert","pos")!=(int)offsetof(MarkerDrawVert,pos)||
+       loader->GetFieldOffset("ImDrawVert","uv")!=(int)offsetof(MarkerDrawVert,uv)||
+       loader->GetFieldOffset("ImDrawVert","col")!=(int)offsetof(MarkerDrawVert,color))return;
+    marker_vtx_write=loader->GetFieldOffset("ImDrawList","_VtxWritePtr");
+    marker_idx_write=loader->GetFieldOffset("ImDrawList","_IdxWritePtr");
+    marker_vtx_current=loader->GetFieldOffset("ImDrawList","_VtxCurrentIdx");
+    if(!marker_field_fits(list_size,marker_vtx_write,sizeof(void *))||
+       !marker_field_fits(list_size,marker_idx_write,sizeof(void *))||
+       !marker_field_fits(list_size,marker_vtx_current,sizeof(unsigned)))return;
     marker_texture_manager_slot=(uintptr_t)loader->ResolveSymbol("g_textureManager");
     marker_texture_load=(void *)loader->ResolveSymbol("?Load@TextureManagerImpl@@UEAAIPEBD_N@Z");
     marker_texture_get=(void *)loader->ResolveSymbol("?Get@TextureManagerImpl@@UEBAPEBUTexture@@I@Z");
@@ -43,44 +73,46 @@ static void resolve_marker_texture(const DK2ML_API *loader){
     marker_texture_atlas_offset=loader->GetFieldOffset("Texture","bAtlassed");
     marker_texture_uv_min_offset=loader->GetFieldOffset("Texture","atlasCoordsMin");
     marker_texture_uv_max_offset=loader->GetFieldOffset("Texture","atlasCoordsMax");
-    const int offsets[]={marker_texture_id_offset,marker_texture_atlas_offset,
-                         marker_texture_uv_min_offset,marker_texture_uv_max_offset};
-    const unsigned widths[]={sizeof(unsigned),sizeof(unsigned char),sizeof(MarkerVec2),sizeof(MarkerVec2)};
-    if(!add_image||!marker_texture_manager_slot||!marker_texture_load||!marker_texture_get)return;
-    for(unsigned i=0;i<4;++i)
-        if(offsets[i]<0||(unsigned)offsets[i]>size||widths[i]>size-(unsigned)offsets[i])return;
-    draw_image=add_image;
+    if(!marker_texture_manager_slot||!marker_texture_load||!marker_texture_get||
+       !marker_field_fits(size,marker_texture_id_offset,sizeof(unsigned))||
+       !marker_field_fits(size,marker_texture_atlas_offset,sizeof(unsigned char))||
+       !marker_field_fits(size,marker_texture_uv_min_offset,sizeof(MarkerVec2))||
+       !marker_field_fits(size,marker_texture_uv_max_offset,sizeof(MarkerVec2)))return;
+    marker_mesh_ready=true;
 }
-static void refresh_marker_texture(void){
-    marker_icon.gl_name=0;
-    if(!draw_image)return;
-    uintptr_t manager=0;
-    if(!read_memory(marker_texture_manager_slot,&manager,sizeof manager)||!manager)return;
-    if(manager!=marker_texture_manager){
-        marker_texture_manager=manager;
-        marker_texture_attempted=false;marker_texture_slot=0;
-    }
-    // Cache one native resource reference for the process; the manager owns
-    // its lifetime and handles texture reloads. Read the current GL name each
-    // frame rather than caching the GPU object through a reload.
-    if(!marker_texture_attempted){
-        marker_texture_attempted=true;
-        marker_texture_slot=marker_texture_load((void *)manager,marker_texture_path,true);
-        if(native_api&&native_api->Log)
-            native_api->Log("Reinforcements Warning: %s stock reinforcement icon.",
-                marker_texture_slot?"loaded":"could not load");
-    }
-    if(!marker_texture_slot)return;
-    uintptr_t tex=(uintptr_t)marker_texture_get((void *)manager,marker_texture_slot);
-    if(!tex)return;
+static void marker_texture_info(uintptr_t manager,unsigned slot,MarkerTexture *out){
+    out->gl_name=0;
+    if(!slot)return;
+    uintptr_t tex=(uintptr_t)marker_texture_get((void *)manager,slot);
     unsigned name=0;unsigned char atlassed=0;
     MarkerVec2 uv_min={0,0},uv_max={1,1};
-    if(!read_memory(tex+marker_texture_id_offset,&name,sizeof name)||!name||
+    if(!tex||!read_memory(tex+marker_texture_id_offset,&name,sizeof name)||!name||
        !read_memory(tex+marker_texture_atlas_offset,&atlassed,sizeof atlassed))return;
     if(atlassed&&(!read_memory(tex+marker_texture_uv_min_offset,&uv_min,sizeof uv_min)||
                   !read_memory(tex+marker_texture_uv_max_offset,&uv_max,sizeof uv_max)))return;
     if(!isfinite(uv_min.x)||!isfinite(uv_min.y)||!isfinite(uv_max.x)||!isfinite(uv_max.y))return;
-    marker_icon.gl_name=name;marker_icon.uv_min=uv_min;marker_icon.uv_max=uv_max;
+    *out=(MarkerTexture){name,uv_min,uv_max};
+}
+static void refresh_marker_texture(void){
+    marker_icon.gl_name=marker_outline.gl_name=0;
+    if(!marker_mesh_ready)return;
+    uintptr_t manager=0;
+    if(!read_memory(marker_texture_manager_slot,&manager,sizeof manager)||!manager)return;
+    if(manager!=marker_texture_manager){
+        marker_texture_manager=manager;
+        marker_texture_attempted=false;marker_texture_slot=marker_outline_slot=0;
+    }
+    if(!marker_texture_attempted){
+        marker_texture_attempted=true;
+        marker_texture_slot=marker_texture_load((void *)manager,marker_texture_path,true);
+        marker_outline_slot=marker_texture_load((void *)manager,marker_outline_path,true);
+        if(native_api&&native_api->Log)
+            native_api->Log("Reinforcements Warning: native marker textures token=%u outline=%u.",
+                marker_texture_slot,marker_outline_slot);
+    }
+    // Read the current GPU names so texture reloads do not leave stale IDs.
+    marker_texture_info(manager,marker_texture_slot,&marker_icon);
+    marker_texture_info(manager,marker_outline_slot,&marker_outline);
 }
 
 /* World-camera projection, extracted from the tested QOL 1.13 approach.
@@ -138,6 +170,107 @@ static bool marker_screen(uintptr_t client,const MarkerViewport *view,const Mark
     }
     out->x=view->origin.x+point.x;
     return true;
+}
+
+// Planar geometry and UVs from stock token_diamond.khm (4 vertices,
+// 2 triangles) and token_diamond_outline.khm (8 vertices, 8 triangles).
+// These are the game's original metre dimensions and UV mapping, not a
+// resized square image. Vertices are submitted at the stock briefing
+// tokens' 2.005/2.006 m render heights, without adding map entities.
+typedef struct {float x,z,u,v;} MarkerMeshVert;
+#define TOKEN_UV_EDGE .06044245f
+#define TOKEN_UV_FAR .93955755f
+#define OUTLINE_OUTER .57372171f
+#define OUTLINE_INNER .49701792f
+static const MarkerMeshVert token_mesh[]={
+    {-.5f,0,TOKEN_UV_EDGE,.5f},
+    {0,.5f,.5f,TOKEN_UV_EDGE},
+    {.5f,0,TOKEN_UV_FAR,.5f},
+    {0,-.5f,.5f,TOKEN_UV_FAR}
+};
+static const uint16_t token_indices[]={0,1,2,2,3,0};
+static const MarkerMeshVert outline_mesh[]={
+    {-OUTLINE_INNER,0,.12566727f,.5f},
+    {0,OUTLINE_OUTER,.5f,TOKEN_UV_EDGE},
+    {0,OUTLINE_INNER,.5f,.12566733f},
+    {OUTLINE_OUTER,0,TOKEN_UV_FAR,.5f},
+    {OUTLINE_INNER,0,.87433285f,.5f},
+    {0,-OUTLINE_OUTER,.5f,TOKEN_UV_FAR},
+    {0,-OUTLINE_INNER,.5f,.87433273f},
+    {-OUTLINE_OUTER,0,TOKEN_UV_EDGE,.5f}
+};
+static const uint16_t outline_indices[]={0,1,2,2,3,4,4,5,6,6,7,0,0,7,1,2,1,3,4,3,5,6,5,7};
+#undef TOKEN_UV_EDGE
+#undef TOKEN_UV_FAR
+#undef OUTLINE_OUTER
+#undef OUTLINE_INNER
+typedef struct {float view[16],projection[16];} MarkerMeshCamera;
+static bool project_marker_point(uintptr_t client,const MarkerViewport *view,const MarkerProjection *projection,
+        const MarkerMeshCamera *camera,const float world[3],MarkerVec2 *out){
+    if(!modern_profile)return marker_screen(client,view,projection,world,out);
+    MarkerVec2 point;
+    if(!marker_project_world(world,camera->view,camera->projection,projection,&point))return false;
+    *out=(MarkerVec2){view->origin.x+point.x,view->origin.y+view->size.y-point.y};
+    return true;
+}
+static bool project_marker_mesh(uintptr_t client,const MarkerViewport *view,const MarkerProjection *projection,
+        const MarkerMeshCamera *camera,const float position[3],float height,const MarkerMeshVert *mesh,unsigned count,
+        const MarkerTexture *texture,uint32_t color,MarkerDrawVert *out){
+    for(unsigned i=0;i<count;++i){
+        float world[]={position[0]+mesh[i].x,position[1]+height,position[2]+mesh[i].z};
+        if(!project_marker_point(client,view,projection,camera,world,&out[i].pos))return false;
+        out[i].uv=(MarkerVec2){
+            texture->uv_min.x+mesh[i].u*(texture->uv_max.x-texture->uv_min.x),
+            texture->uv_min.y+mesh[i].v*(texture->uv_max.y-texture->uv_min.y)};
+        out[i].color=color;
+    }
+    return true;
+}
+static void submit_marker_mesh(void *list,const MarkerTexture *texture,const MarkerDrawVert *vertices,
+                               unsigned count,const uint16_t *indices,unsigned index_count){
+    unsigned char *data=list;
+    // Same sequence as ImDrawList::PrimWriteVtx/PrimWriteIdx. PrimReserve
+    // owns allocation and draw-command accounting; the native backend draws
+    // the appended indexed triangles with its normal render state.
+    marker_push_texture(list,(void *)(uintptr_t)texture->gl_name);
+    marker_reserve(list,(int)index_count,(int)count);
+    MarkerDrawVert **vtx=(MarkerDrawVert **)(data+marker_vtx_write);
+    uint16_t **idx=(uint16_t **)(data+marker_idx_write);
+    unsigned *current=(unsigned *)(data+marker_vtx_current);
+    memcpy(*vtx,vertices,count*sizeof *vertices);
+    for(unsigned i=0;i<index_count;++i)(*idx)[i]=(uint16_t)(*current+indices[i]);
+    *vtx+=count;*idx+=index_count;*current+=count;
+    marker_pop_texture(list);
+}
+typedef enum { MARKER_NATIVE_UNAVAILABLE,MARKER_NATIVE_HIDDEN,MARKER_NATIVE_DRAWN } NativeMarkerResult;
+static NativeMarkerResult draw_native_marker(void *list,uintptr_t client,const MarkerViewport *view,
+        const MarkerProjection *projection,const Entry *entry,MarkerVec2 *center,float *label_offset){
+    if(!marker_mesh_ready||!marker_icon.gl_name||!marker_outline.gl_name)return MARKER_NATIVE_UNAVAILABLE;
+    // There are only twelve vertices. Never wrap the current 16-bit index.
+    unsigned current=*(unsigned *)((unsigned char *)list+marker_vtx_current);
+    if(current>UINT16_MAX-12u)return MARKER_NATIVE_UNAVAILABLE;
+    MarkerDrawVert body[4],outline[8];
+    MarkerMeshCamera camera={0};
+    // Read the same matrices as marker_screen just once per marker.
+    if(modern_profile&&(!read_memory(client+0x107294+48,camera.view,sizeof camera.view)||
+       !read_memory(client+0x107294+180,camera.projection,sizeof camera.projection)))return MARKER_NATIVE_UNAVAILABLE;
+    float world[]={entry->position[0],entry->position[1]+2.006f,entry->position[2]};
+    if(!project_marker_point(client,view,projection,&camera,world,center)||
+       !project_marker_mesh(client,view,projection,&camera,entry->position,2.006f,token_mesh,4,&marker_icon,0xffffffff,body)||
+       !project_marker_mesh(client,view,projection,&camera,entry->position,2.007f,outline_mesh,8,&marker_outline,0xaf0079f7,outline))
+        return MARKER_NATIVE_UNAVAILABLE;
+    float left=outline[0].pos.x,right=left,top=outline[0].pos.y,bottom=top;
+    for(unsigned i=1;i<8;++i){
+        left=fminf(left,outline[i].pos.x);right=fmaxf(right,outline[i].pos.x);
+        top=fminf(top,outline[i].pos.y);bottom=fmaxf(bottom,outline[i].pos.y);
+    }
+    if(right<view->origin.x||bottom<view->origin.y||
+       left>view->origin.x+view->size.x||top>view->origin.y+view->size.y)return MARKER_NATIVE_HIDDEN;
+    submit_marker_mesh(list,&marker_icon,body,4,token_indices,6);
+    // Exact diffuseColor="f77900AF" from the native highlight_token XML.
+    submit_marker_mesh(list,&marker_outline,outline,8,outline_indices,24);
+    *label_offset=bottom-center->y+2;
+    return MARKER_NATIVE_DRAWN;
 }
 
 typedef struct {
@@ -237,17 +370,14 @@ static void draw_map_marker(void *list,void *font,uintptr_t client,const MarkerV
                             const MarkerProjection *projection,const Entry *entry,const MarkerWave *wave){
     const uint32_t edge=0xff090a30,red=0xff3a50ff;
     MarkerVec2 center;
-    if(!marker_screen(client,view,projection,entry->position,&center))return;
-    const float extent=15;
-    if(center.x+extent<view->origin.x||center.y+extent<view->origin.y||
-       center.x-extent>view->origin.x+view->size.x||center.y-extent>view->origin.y+view->size.y)return;
-    const bool native_icon=draw_image&&marker_icon.gl_name;
-    if(native_icon){
-        const MarkerVec2 min={center.x-14,center.y-14},max={center.x+14,center.y+14};
-        draw_image(list,(void *)(uintptr_t)marker_icon.gl_name,&min,&max,
-                   &marker_icon.uv_min,&marker_icon.uv_max,0xffffffff);
-    }else{
-        // Keep the existing warning visible if the native image is unavailable.
+    float label_offset=12;
+    NativeMarkerResult native=draw_native_marker(list,client,view,projection,entry,&center,&label_offset);
+    if(native==MARKER_NATIVE_HIDDEN)return;
+    if(native==MARKER_NATIVE_UNAVAILABLE){
+        if(!marker_screen(client,view,projection,entry->position,&center))return;
+        const float extent=15;
+        if(center.x+extent<view->origin.x||center.y+extent<view->origin.y||
+           center.x-extent>view->origin.x+view->size.x||center.y-extent>view->origin.y+view->size.y)return;
         const MarkerVec2 points[]={
             {center.x,center.y-11},{center.x+11,center.y},
             {center.x,center.y+11},{center.x-11,center.y}
@@ -262,8 +392,8 @@ static void draw_map_marker(void *list,void *font,uintptr_t client,const MarkerV
     if(font){
         char first[64],second[64];
         format_marker_labels(wave,first,second);
-        marker_label(list,font,view,center,first,native_icon?16:12);
-        marker_label(list,font,view,center,second,native_icon?32:28);
+        marker_label(list,font,view,center,first,label_offset);
+        marker_label(list,font,view,center,second,label_offset+16);
     }
 }
 
@@ -354,7 +484,7 @@ static void *resolve_marker_render(const DK2ML_API *loader){
        (uintptr_t)draw_text!=image+0x2f49d0||(uintptr_t)game_menu_open!=image+0xfb320||(uintptr_t)project_point!=image+0x184d70))
         return NULL;
     resolve_marker_texture(loader);
-    if(modern_profile&&!draw_image)loader->Log("Reinforcements Warning: native icon bindings unavailable; retaining previous marker.");
+    if(modern_profile&&!marker_mesh_ready)loader->Log("Reinforcements Warning: native icon bindings unavailable; retaining previous marker.");
     return render;
 }
 

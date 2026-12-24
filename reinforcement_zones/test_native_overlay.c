@@ -144,14 +144,24 @@ static void test_113_projection(void){
     free(client);
 }
 
-static unsigned native_icons;
-static void mock_draw_icon(void *list,void *texture,const MarkerVec2 *min,const MarkerVec2 *max,
-                           const MarkerVec2 *uv_min,const MarkerVec2 *uv_max,uint32_t color){
-    assert(list&&texture==(void*)17&&min->x==36&&min->y==36&&max->x==64&&max->y==64);
-    assert(uv_min->x==0&&uv_min->y==0&&uv_max->x==1&&uv_max->y==1&&color==0xffffffff);
-    ++native_icons;
+typedef struct {
+    MarkerDrawVert vertices[12],*vtx;
+    uint16_t indices[30],*idx;
+    unsigned current,pushed,popped,reserved;
+} MarkerMockList;
+static void mock_push_texture(void *list,void *texture){
+    MarkerMockList *m=list;
+    assert(texture==(void *)(uintptr_t)(m->pushed?19:17));
+    ++m->pushed;
+}
+static void mock_pop_texture(void *list){++((MarkerMockList *)list)->popped;}
+static void mock_reserve_mesh(void *list,int idx_count,int vtx_count){
+    MarkerMockList *m=list;
+    assert(idx_count==(m->reserved?24:6)&&vtx_count==(m->reserved?8:4));
+    ++m->reserved;
 }
 static void test_render(void){
+    marker_mesh_ready=false;
     project_point=mock_project;draw_polyline=mock_polyline;draw_line=mock_line;draw_text=mock_text;
     const MarkerViewport view={{0,0},{100,100}};
     const MarkerProjection projection={0,0,100,100};
@@ -170,11 +180,23 @@ static void test_render(void){
     assert(polylines==4&&labels==2);
     show_countdown=true;
     entry.position[0]=entry.position[2]=50;
-    draw_image=mock_draw_icon;
-    marker_icon.gl_name=17;marker_icon.uv_min=(MarkerVec2){0,0};marker_icon.uv_max=(MarkerVec2){1,1};
-    draw_map_marker((void*)1,(void*)1,0,&view,&projection,&entry,&timed);
-    assert(native_icons==1&&polylines==4&&lines==4&&labels==4);
-    marker_icon.gl_name=0;draw_image=NULL;
+    MarkerMockList mesh={0};mesh.vtx=mesh.vertices;mesh.idx=mesh.indices;
+    marker_mesh_ready=true;marker_reserve=mock_reserve_mesh;
+    marker_push_texture=mock_push_texture;marker_pop_texture=mock_pop_texture;
+    marker_vtx_write=offsetof(MarkerMockList,vtx);marker_idx_write=offsetof(MarkerMockList,idx);
+    marker_vtx_current=offsetof(MarkerMockList,current);
+    marker_icon=(MarkerTexture){17,{0,0},{1,1}};
+    marker_outline=(MarkerTexture){19,{.2f,.3f},{.8f,.9f}};
+    draw_map_marker(&mesh,(void*)1,0,&view,&projection,&entry,&timed);
+    assert(mesh.pushed==2&&mesh.popped==2&&mesh.reserved==2);
+    assert(mesh.current==12&&mesh.vtx==mesh.vertices+12&&mesh.idx==mesh.indices+30);
+    assert(polylines==4&&lines==4&&labels==4);
+    assert(mesh.vertices[0].pos.x==49.5f&&mesh.vertices[0].uv.x==token_mesh[0].u);
+    assert(mesh.vertices[4].color==0xaf0079f7&&mesh.vertices[0].color==0xffffffff);
+    assert(fabsf(mesh.vertices[4].uv.x-(.2f+.6f*outline_mesh[0].u))<.00001f);
+    for(unsigned i=0;i<6;++i)assert(mesh.indices[i]==token_indices[i]);
+    for(unsigned i=0;i<24;++i)assert(mesh.indices[6+i]==4+outline_indices[i]);
+    marker_icon.gl_name=marker_outline.gl_name=0;marker_mesh_ready=false;
 }
 static void put_ptr(unsigned char *object,unsigned offset,const void *value){memcpy(object+offset,&value,sizeof value);}
 static void test_discovery(void){
