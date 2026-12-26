@@ -160,6 +160,53 @@ static void mock_reserve_mesh(void *list,int idx_count,int vtx_count){
     assert(idx_count==(m->reserved?24:6)&&vtx_count==(m->reserved?8:4));
     ++m->reserved;
 }
+static void test_marker_rotation(void){
+    // Use the actual modern matrix projection and a perspective camera.
+    // Rotating the view around a centered marker must leave its screen
+    // orientation, size, UVs and label placement unchanged.
+    const MarkerViewport viewport={{0,0},{200,100}};
+    const MarkerProjection projection={0,0,200,100};
+    const Entry entry={{0,0,0},0,0,0};
+    const float lens[16]={1.4f,0,0,0,0,1.4f,0,0,0,0,-1,-1,0,0,-1,0};
+    unsigned char *client=calloc(1,0x107294+180+sizeof lens);
+    assert(client);
+    memcpy(client+0x107294+180,lens,sizeof lens);
+    modern_profile=&profile_116;
+    const float angles[]={0,0.7853981634f,1.5707963268f,3.1415926536f,4.7123889804f};
+    const float tilts[]={0,0.65f};
+    for(unsigned p=0;p<sizeof tilts/sizeof tilts[0];++p){
+        MarkerDrawVert reference[12];
+        MarkerVec2 reference_center={0};
+        float reference_label=0;
+        const float a=cosf(tilts[p]),b=sinf(tilts[p]);
+        for(unsigned j=0;j<sizeof angles/sizeof angles[0];++j){
+            const float c=cosf(angles[j]),s=sinf(angles[j]);
+            const float matrix[16]={c,0,-s,0,s*a,b,c*a,0,s*b,-a,c*b,-10,0,0,0,1};
+            memcpy(client+0x107294+48,matrix,sizeof matrix);
+            MarkerMockList mesh={0};mesh.vtx=mesh.vertices;mesh.idx=mesh.indices;
+            MarkerVec2 center;float label;
+            assert(draw_native_marker(&mesh,(uintptr_t)client,&viewport,&projection,&entry,&center,&label)==MARKER_NATIVE_DRAWN);
+            assert(mesh.current==12&&mesh.pushed==2&&mesh.popped==2);
+            assert(mesh.vertices[0].pos.x<mesh.vertices[2].pos.x);
+            assert(mesh.vertices[1].pos.y<mesh.vertices[3].pos.y);
+            if(!j){
+                memcpy(reference,mesh.vertices,sizeof reference);
+                reference_center=center;reference_label=label;
+            }else{
+                assert(fabsf(center.x-reference_center.x)<.001f&&fabsf(center.y-reference_center.y)<.001f);
+                assert(fabsf(label-reference_label)<.001f);
+                for(unsigned i=0;i<12;++i){
+                    assert(fabsf(mesh.vertices[i].pos.x-reference[i].pos.x)<.001f);
+                    assert(fabsf(mesh.vertices[i].pos.y-reference[i].pos.y)<.001f);
+                    assert(mesh.vertices[i].uv.x==reference[i].uv.x&&mesh.vertices[i].uv.y==reference[i].uv.y);
+                    assert(mesh.vertices[i].color==reference[i].color);
+                }
+            }
+        }
+    }
+    modern_profile=NULL;
+    free(client);
+}
 static void test_render(void){
     marker_mesh_ready=false;
     project_point=mock_project;draw_polyline=mock_polyline;draw_line=mock_line;draw_text=mock_text;
@@ -196,6 +243,7 @@ static void test_render(void){
     assert(fabsf(mesh.vertices[4].uv.x-(.2f+.6f*outline_mesh[0].u))<.00001f);
     for(unsigned i=0;i<6;++i)assert(mesh.indices[i]==token_indices[i]);
     for(unsigned i=0;i<24;++i)assert(mesh.indices[6+i]==4+outline_indices[i]);
+    test_marker_rotation();
     marker_icon.gl_name=marker_outline.gl_name=0;marker_mesh_ready=false;
 }
 static void put_ptr(unsigned char *object,unsigned offset,const void *value){memcpy(object+offset,&value,sizeof value);}

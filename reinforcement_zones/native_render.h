@@ -204,7 +204,16 @@ static const uint16_t outline_indices[]={0,1,2,2,3,4,4,5,6,6,7,0,0,7,1,2,1,3,4,3
 #undef TOKEN_UV_FAR
 #undef OUTLINE_OUTER
 #undef OUTLINE_INNER
-typedef struct {float view[16],projection[16];} MarkerMeshCamera;
+typedef struct {float view[16],projection[16];MarkerVec2 right;} MarkerMeshCamera;
+// The first row of the live view matrix is camera-right in world space.
+// Rotate the flat marker about its own center, keeping the stock heights,
+// geometry and UVs. This is independent of whichever mod controls the camera.
+static MarkerVec2 marker_camera_right(const float view[16]){
+    const float length=hypotf(view[0],view[2]);
+    if(isfinite(length)&&length>0.0001f)
+        return (MarkerVec2){view[0]/length,view[2]/length};
+    return (MarkerVec2){1,0};
+}
 static bool project_marker_point(uintptr_t client,const MarkerViewport *view,const MarkerProjection *projection,
         const MarkerMeshCamera *camera,const float world[3],MarkerVec2 *out){
     if(!modern_profile)return marker_screen(client,view,projection,world,out);
@@ -217,7 +226,10 @@ static bool project_marker_mesh(uintptr_t client,const MarkerViewport *view,cons
         const MarkerMeshCamera *camera,const float position[3],float height,const MarkerMeshVert *mesh,unsigned count,
         const MarkerTexture *texture,uint32_t color,MarkerDrawVert *out){
     for(unsigned i=0;i<count;++i){
-        float world[]={position[0]+mesh[i].x,position[1]+height,position[2]+mesh[i].z};
+        const float x=mesh[i].x,z=mesh[i].z;
+        const MarkerVec2 right=camera->right;
+        float world[]={position[0]+right.x*x-right.y*z,position[1]+height,
+                       position[2]+right.y*x+right.x*z};
         if(!project_marker_point(client,view,projection,camera,world,&out[i].pos))return false;
         out[i].uv=(MarkerVec2){
             texture->uv_min.x+mesh[i].u*(texture->uv_max.x-texture->uv_min.x),
@@ -250,10 +262,11 @@ static NativeMarkerResult draw_native_marker(void *list,uintptr_t client,const M
     unsigned current=*(unsigned *)((unsigned char *)list+marker_vtx_current);
     if(current>UINT16_MAX-12u)return MARKER_NATIVE_UNAVAILABLE;
     MarkerDrawVert body[4],outline[8];
-    MarkerMeshCamera camera={0};
+    MarkerMeshCamera camera={.right={1,0}};
     // Read the same matrices as marker_screen just once per marker.
     if(modern_profile&&(!read_memory(client+0x107294+48,camera.view,sizeof camera.view)||
        !read_memory(client+0x107294+180,camera.projection,sizeof camera.projection)))return MARKER_NATIVE_UNAVAILABLE;
+    if(modern_profile)camera.right=marker_camera_right(camera.view);
     float world[]={entry->position[0],entry->position[1]+2.006f,entry->position[2]};
     if(!project_marker_point(client,view,projection,&camera,world,center)||
        !project_marker_mesh(client,view,projection,&camera,entry->position,2.006f,token_mesh,4,&marker_icon,0xffffffff,body)||

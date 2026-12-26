@@ -1,7 +1,7 @@
 #define R5K_GAMEPLAY_NATIVE
 #include "overlay.c"
 
-DK2ML_PLUGIN_MANIFEST(3,"Reinforcements Warning","0.4.10-dev","Rake5000","",116);
+DK2ML_PLUGIN_MANIFEST(3,"Reinforcements Warning","0.4.11-dev","Rake5000","",116);
 
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     if(!loader||loader->apiVersion<3)return 1;
