@@ -594,6 +594,8 @@ static void reset_module_settings(void){
 static const R5K_ResettableSettingsModule overlay_settings={
  {sizeof(R5K_ResettableSettingsModule),"Reinforcements Warning",draw_overlay_settings},reset_module_settings
 };
+#include "mission_settings_menu.h"
+
 static void overlay_map_loaded(const DK2ML_Event *event,void *user){
     (void)event;(void)user;
     current_map=0;entry_count=0;scan_started=false;
@@ -747,9 +749,13 @@ int gameplay_overlay_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
         option.value=overlay_options[i].value;
         if(loader->AddOption(&option)!=DK2ML_OK)return 1;
     }
-    if(loader->PublishInterface("Rake5000.Settings.ReinforcementOverlay",R5K_SETTINGS_API_VERSION,&overlay_settings)!=DK2ML_OK||
-       loader->Subscribe(DK2ML_EVENT_MAP_LOADED,overlay_map_loaded,NULL)!=DK2ML_OK||
+    if(loader->Subscribe(DK2ML_EVENT_MAP_LOADED,overlay_map_loaded,NULL)!=DK2ML_OK||
        !install_marker_render(loader,render))return 1;
+    if(!register_mission_menu(loader,"Reinforcements Warning settings",
+        "data/textures/gui/rw_settings_normal.tga","data/textures/gui/rw_settings_hover.tga",
+        draw_overlay_settings,reset_module_settings)&&
+       loader->PublishInterface("Rake5000.Settings.ReinforcementOverlay",R5K_SETTINGS_API_VERSION,&overlay_settings)!=DK2ML_OK)
+        loader->Log("Reinforcements Warning: mission settings unavailable. Use Modloader settings.");
     loader->Log("Native Reinforcement Overlay ready; renders reinforcement entries in the game UI.");return 0;
 }
 void gameplay_overlay_shutdown(void){cleanup_overlay();}

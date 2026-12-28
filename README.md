@@ -1,5 +1,7 @@
 # Rake5000 Reinforcements Warning
 
+Open **RW** in the mission pause menu to change the same settings available in Modloader.
+
 A native Door Kickers 2 Modloader plugin that displays hostile reinforcement entry markers and available live countdowns. The plugin reads the loaded mission directly and requires no Python installation. Version 0.4.11 supports Door Kickers 2 1.16 and targets Modloader API 3; version 0.4.6 introduced 1.15 support. The DLL retains 1.12 and 1.13 compatibility paths and separate exact descriptors for both 1.14 builds (114-A and 114-B). The 0.4.3-dev baseline passed offline validation on all four archived EXE/PDB pairs, and the maintainer confirmed the 114-B installation works in game on 2026-12-02. The maintainer confirmed 0.4.4-dev works in game. Version 0.4.4 adds a trigger-label option and enables repeat details by default. See PORTING_114.md and REGRESSION_REQUIREMENTS.md. When used with Gameplay Tweaks, use a version without the old embedded overlay.
 
 On Windows, run `./build.ps1` from PowerShell with Zig on PATH, or pass `-Zig` with the executable path. The script runs the native tests and produces `build/Rake5000ReinforcementOverlay.dll`. Pass `-GameFolder` and the path to the Modloader SDK's `symtest.exe` via `-Symtest` for offline loader validation. The bundled Modloader SDK header carries its MIT notice in enemy_autopause/sdk/LICENSE.

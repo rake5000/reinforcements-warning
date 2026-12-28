@@ -17,3 +17,9 @@ if ($Symtest) {
     & $Symtest $GameFolder $binary
     if ($LASTEXITCODE -ne 0) { throw 'Offline loader validation failed.' }
 }
+
+$settingsIcons=Join-Path $output 'package/textures/gui'
+New-Item -ItemType Directory -Force -Path $settingsIcons | Out-Null
+foreach ($state in 'normal','hover') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "package/textures/gui/rw_settings_$state.tga") -Destination $settingsIcons -Force
+}
